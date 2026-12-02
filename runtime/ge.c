@@ -3,6 +3,7 @@
 #include "ge.h"
 #include "hle.h"
 #include "log.h"
+#include "settings.h"
 
 GeState g_ge;
 uint64_t g_ge_time_us;  // host time spent executing display lists (performance stats)
@@ -48,6 +49,7 @@ static void run_list(int id) {
         uint32_t cur = l->pc;
         l->pc += 4;
         if (++guard > 50000000) { log_msg("GE: runaway list at %08X", cur); l->done = 1; return; }
+        if (g_fg_active && !(guard & 127)) platform_fg_tick();  // generated pictures keep their rhythm
         switch (cmd) {
         case GE_JUMP: l->pc = target_addr(data) & ~3u; break;
         case GE_BJUMP: if (!render_bbox_visible()) l->pc = target_addr(data) & ~3u; break;

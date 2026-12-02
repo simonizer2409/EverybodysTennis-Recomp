@@ -24,14 +24,14 @@ extern uint32_t g_watch_addr;   // --watch ADDR[:MINA2]: log calls of one guest 
 void watch_hit(struct Ctx *c, uint32_t a);
 extern uint16_t *g_fncov;         // --fncov: call counter per guest function (debugging)
 // versus on one instance (versus.c)
-extern uint32_t g_vs_pad_fn, g_vs_player_fn, g_vs_free_fn, g_vs_hub_fn, g_vs_ctor_fn, g_vs_confirm_fn, g_vs_select_fn, g_vs_slotset_fn;
+extern uint32_t g_vs_pad_fn, g_vs_player_fn, g_vs_free_fn, g_vs_hub_fn, g_vs_ctor_fn, g_vs_confirm_fn, g_vs_select_fn, g_vs_slotset_fn, g_vs_ov_fn[12];
 extern uint32_t g_vs_after_sp;  // versus.c: waiting for a setter to return
 void versus_after(struct Ctx *c);
 void versus_hit(struct Ctx *c, uint32_t a);
 #define TRACE_ENTER(a) do { g_trace[(g_trace_pos++) & 255] = (a); \
     if ((a) == g_watch_addr) watch_hit(c, (a)); \
     if (g_vs_after_sp && c->r[29] >= g_vs_after_sp) versus_after(c); \
-    if ((a) == g_vs_pad_fn || (a) == g_vs_player_fn || (a) == g_vs_free_fn || (a) == g_vs_hub_fn || (a) == g_vs_ctor_fn || (a) == g_vs_confirm_fn || (a) == g_vs_select_fn || (a) == g_vs_slotset_fn) versus_hit(c, (a)); \
+    if ((a) == g_vs_pad_fn || (a) == g_vs_player_fn || (a) == g_vs_free_fn || (a) == g_vs_hub_fn || (a) == g_vs_ctor_fn || (a) == g_vs_confirm_fn || (a) == g_vs_select_fn || (a) == g_vs_slotset_fn || (a) == g_vs_ov_fn[0] || (a) == g_vs_ov_fn[1] || (a) == g_vs_ov_fn[2] || (a) == g_vs_ov_fn[3] || (a) == g_vs_ov_fn[4] || (a) == g_vs_ov_fn[5] || (a) == g_vs_ov_fn[6] || (a) == g_vs_ov_fn[7] || (a) == g_vs_ov_fn[8] || (a) == g_vs_ov_fn[9] || (a) == g_vs_ov_fn[10] || (a) == g_vs_ov_fn[11]) versus_hit(c, (a)); \
     if (g_fncov) { uint16_t *fc_ = &g_fncov[((a) - 0x08800000u) >> 2]; if (*fc_ != 0xFFFF) (*fc_)++; } } while (0)
 void trace_dump(const char *why);
 void hook_aspect(struct Ctx *c);  // native patches (patches.c, tools/recomp.py HOOKS)

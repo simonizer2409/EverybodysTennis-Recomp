@@ -14,6 +14,8 @@ int versus_inject(uint32_t *b);  // 1: player 1's buttons are *b (the recomp pre
 extern int g_ctrl_pad2;    // the game is reading controller 2 right now
 
 // platform_win.c
+void platform_cover(int ms);              // black picture for at most ms (0: show it again)
+void platform_banner(int player);         // sign next to the title of the character select
 void platform_notice(const char *utf8);  // short text in the picture's corner
 int platform_last_was_back(void);        // the last Cross/Circle press of player 1 was Circle
 uint32_t platform_buttons_p2(void);

@@ -396,6 +396,23 @@ static void put_px(uint32_t base, int bpl, int fmt, int x, int y, int v4) {
     }
 }
 
+// where the game collects its glyphs: it uses these pictures directly as 4-bit textures ("sharp text")
+typedef struct { uint32_t addr; int w, h, bpl; } TextTex;
+static TextTex g_text_tex[4];
+static void note_text_texture(uint32_t addr, int w, int h, int bpl) {
+    addr &= 0x1FFFFFFF;
+    static int next;
+    for (int i = 0; i < 4; i++)
+        if (g_text_tex[i].addr == addr) { g_text_tex[i].w = w; g_text_tex[i].h = h; g_text_tex[i].bpl = bpl; return; }
+    g_text_tex[next++ & 3] = (TextTex){ addr, w, h, bpl };
+}
+int font_is_text_texture(uint32_t addr, uint32_t bufw, int w, int h) {
+    for (int i = 0; i < 4; i++)
+        if (g_text_tex[i].addr && g_text_tex[i].addr == (addr & 0x1FFFFFFF) && (uint32_t)g_text_tex[i].bpl * 2 == bufw &&
+            g_text_tex[i].w == w && g_text_tex[i].h == h) return 1;
+    return 0;
+}
+
 static void sceFontGetCharGlyphImage(Ctx *c) {
     Font *f = font_of(A0);
     uint32_t gi = A2;
@@ -404,6 +421,7 @@ static void sceFontGetCharGlyphImage(Ctx *c) {
     int bufw = (int)RD16(gi + 12), bufh = (int)RD16(gi + 14), bpl = (int)RD16(gi + 16);
     uint32_t buf = RD32(gi + 20);
     if (!f) { RET(0x80460005); return; }
+    if (fmt <= 1) note_text_texture(buf, bufw, bufh, bpl);
     int maxw = fmt <= 1 ? bpl * 2 : fmt == 2 ? bpl : fmt == 3 ? bpl / 3 : bpl / 4;
     if (f->pgf) {
         const Glyph *g = pgf_glyph(f->pgf, A1);

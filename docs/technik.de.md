@@ -61,7 +61,8 @@ Fenster: **F11** oder **Alt+Enter** schaltet Vollbild um. Die Titelleiste zeigt 
 ## Einstellungsmenü
 
 **Esc** oder **F1** (Controller: **Select + Start** gleichzeitig) öffnet das Menü und hält das Spiel an.
-Bedienung: Pfeiltasten/Steuerkreuz, ←/→ ändert, Enter/A wählt, Esc/B geht zurück.
+Bedienung: Pfeiltasten/Steuerkreuz oder Maus, ←/→ ändert, Enter/A wählt, Q/E bzw. L/R wechselt den Reiter,
+Esc/B geht zurück. Das Menü steht in `runtime\menu.inc` (GDI+, eigenes Design ohne Spielgrafik).
 
 | Eintrag | Wirkung |
 |---|---|
@@ -96,11 +97,10 @@ Computergegner.
      gilt weiter „Als Gegner“.
 3. **Hauptmenü → Tennis-Solo → Freies Spiel**, Einzel oder Doppel, Niveau. In den Menüs des Freien
    Spiels bedienen beide Controller das Spiel.
-   - **Einzel:** Nach „Einzel“ überspringt der Recomp den Niveau-Bildschirm und die Gegnerwahl. Sie
-     blitzen nur kurz auf. Danach kommt die Charakterauswahl zweimal:
-     1. Zuerst wählt **Spieler 1** (oben links: „Spieler 1 wählt“).
-     2. Nach „O.K.“ springt das Spiel vom Bestätigungsbildschirm von selbst zurück. Jetzt wählt
-        **Spieler 2** Charakter, Spind, Schläger und Hand, genau wie Spieler 1 („Spieler 2 wählt …“).
+   - **Einzel:** Niveau und Gegnerwahl gibt es nicht, nach „Einzel“ kommt direkt die Charakterauswahl:
+     1. Zuerst wählt **Spieler 1** (rotes Schild „Spieler 1“ neben dem Titel).
+     2. Nach „O.K.“ wählt sofort **Spieler 2** Charakter, Spind, Schläger und Hand (blaues Schild).
+     Danach kommt die Übersicht mit beiden Figuren. Kreis dort: Spieler 2 wählt noch einmal.
      Die Spinde sind die aus dem Spielstand von Spieler 1. Mit Kreis in der Charakterauswahl kommt man
      zurück zu Einzel/Doppel und fängt von vorn an.
    - **Doppel:** Spieler 1 wählt seinen Charakter. Als Partner wählt Spieler 2 bei „Partner wählen“
@@ -122,25 +122,30 @@ bleibt also unberührt.
 
 **Grenzen:**
 - Nur Freies Spiel. Der Story-Modus ist nicht betroffen.
-- Im Match gelten beide Wahlen. Der zweite Bestätigungsbildschirm zeigt aber links die Figur von
-  Spieler 2 unter dem Namen von Spieler 1 und rechts ein Fragezeichen. Die Vorschau baut das Spiel aus
-  der Charakterauswahl, nicht aus der Aufstellung.
-  So funktioniert es: Jeder Spieler hat einen Aufstellungs-Eintrag (`0x08B51B70` + 288 × Nummer: Kostüm
+- So funktionieren die beiden Wahlen: Jeder Spieler hat einen Aufstellungs-Eintrag (`0x08B51B70` + 288 × Nummer: Kostüm
   ab +24, Computer-Kennzeichen +224, Name +228). Die Charakterauswahl schreibt Eintrag 0.
   - Niveau und Gegnerwahl: Die Freies-Spiel-Menüfunktion `0x08A6164C` bekommt ihr Menüobjekt als
-    erstes Argument. Es hat bei +0x2F8 den Schritt (1 Einzel/Doppel, 2 Niveau, 3 Gegnerliste) und bei
-    +0x318 eine 1 für Einzel. Wo das Spiel das Objekt anlegt, hängt vom Spielstand ab, deshalb nimmt
-    der Recomp es bei jedem Aufruf neu. Kommt man vorwärts auf Schritt 2 oder 3, drückt er einmal Kreuz.
+    erstes Argument (+0x2F8 Bildschirm: 1 Einzel/Doppel, 2 Niveau, 3 Gegnerliste, 5 Charakterauswahl;
+    +0x318 ein Byte: 1 für Einzel). Den Bildschirm wechselt `0x08A61174`. Beim Wechsel von 1 auf 2 bleibt
+    das Menü auf 1. Nur für die Funktion `0x08A628F4`, die den Bildschirm auswertet, steht kurz eine 5 da.
   - Jedes „O.K.“ schreibt Eintrag 0 über den Setter `0x089D1C98` (aufgerufen von `0x089D1864`).
     Direkt danach merkt sich der Recomp den Eintrag: beim ersten Mal als Spieler 1, beim zweiten Mal
-    als Spieler 2. Nach dem ersten Mal drückt er Kreis, bis die Charakterauswahl (`0x08981740`) wieder
-    läuft. War der letzte Knopf Kreis, hat man die Auswahl nach hinten verlassen, und alles beginnt
+    als Spieler 2. Nach dem ersten Mal bekommt die Charakterauswahl (`0x08981740`, Zustand +112,
+    nächster +116) statt „verlassen“ (37) den Zustand, der die Figurenwahl neu zeigt. War der letzte Knopf Kreis, hat man die Auswahl nach hinten verlassen, und alles beginnt
     von vorn.
   - Beim Laden setzt das Spiel mit demselben Setter Eintrag 1 (Gegner) und Eintrag 0 neu. Gleich
     danach, noch vor dem Laden der Modelle, schreibt der Recomp Spieler 2 in Eintrag 1 (Name aus
     `[multiplayer] name2`) und Spieler 1 in Eintrag 0. „Gleich danach“ heißt: die erste Funktion, die
     derselbe Gast-Thread mit dem Stapelzeiger wieder auf Höhe des Setters betritt.
   - Einzel oder Doppel in der Charakterauswahl: `0x08B520F0`.
+  - Übersicht („Bestätigen“): Ihr Objekt steht in `0x08B51B44`, bei +352 liegt eine Liste mit vier
+    Plätzen zu 48 Byte (0 Spieler, 1 Partner, 2 und 3 Gegner; +4 Zeiger auf die Figurdaten). Das Spiel
+    zeigt dort die letzte Auswahl und für den zufälligen Gegner ein Fragezeichen. Der Recomp merkt sich
+    beide Figuren beim Bestätigen (Argumente des Setters). Er zeigt links Spieler 1; rechts
+    zeichnet er die Tafeln (`0x089BAACC`, `0x089BA9C4`, `0x089BB7FC`) mit den Daten von Spieler 2 und lädt
+    statt des Fragezeichens dessen Figur (`0x08A15E3C`).
+  - Revanche: Beide Figuren bleiben, Controller 2 steuert weiter seinen Spieler. „Charakter ändern“ öffnet
+    zu zweit die Charakterauswahl für beide (`0x08A019B0`; im Original wechselt nur der CPU-Gegner).
 - Ergebnisse zählen wie ein normales Freies Spiel für Spieler 1, auch in der Statistik.
 - Spieler 2 braucht einen Controller. Die Tastatur steuert immer Spieler 1.
 - Ausprobiert mit Eingabeskripten (`--versus` bzw. `--versus-partner`, `tests\vs_p1.txt` und `tests\vs_p2.txt`, Doppel
@@ -226,7 +231,7 @@ PPSSPP-Installation) ist optional und dient nur dem Log.
 
 ### Release
 
-`tools\release.ps1 -Version 1.0.0` baut `dist\EverybodysTennisRecomp-Setup-1.0.0.exe` (Quellen in
+`tools\release.ps1 -Version 0.2` baut `dist\EverybodysTennisRecomp-Setup-0.2.exe` (Quellen in
 `installer\`): vorkompilierte Laufzeit (`libtennisrt.a`), `recomp.py`/`chd.py`, die nötigen Teile von
 llvm-mingw und CPython 3.12, FFmpeg-DLLs, README und Lizenzen, LZMS-komprimiert an das Setup-Programm
 angehängt (`installer\pack.c`, Format in `installer\payload.h`). Das Skript ermittelt die benötigten

@@ -5,6 +5,7 @@
 #include <windows.h>
 #include "hle.h"
 #include "log.h"
+#include "settings.h"
 #include "versus.h"
 
 uint8_t *g_mem;
@@ -147,6 +148,7 @@ static void hle_bind(void) {
 
 void hle_call(Ctx *c, int idx) {
     HleFn fn = g_import_fn[idx];
+    if (g_fg_active) platform_fg_tick();
     if (g_log_hle && g_imports[idx].nid != 0x092968F4 && g_imports[idx].nid != 0x5F10D406)
         log_msg("[hle] %s(%08X, %08X, %08X, %08X) ra=%08X", g_imports[idx].name, A0, A1, A2, A3, c->r[31]);
     if (!fn) {
@@ -197,7 +199,7 @@ int main(int argc, char **argv) {
     if (slash) *slash = 0;
     for (int i = 1; i < argc; i++) {
         extern int g_shot_every, g_autopress;
-        extern int g_record_audio;
+        extern int g_record_audio, g_shot_from;
         if (!strcmp(argv[i], "--autopress")) g_autopress = 1;
         if (!strcmp(argv[i], "--debug")) g_debug = 1;
         if (!strcmp(argv[i], "--record-audio")) g_record_audio = 1;
@@ -217,6 +219,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--ge-dump-at") && i + 1 < argc) g_ge_dump_at_us = (uint64_t)atoi(argv[i + 1]) * 1000000ull;
         if (!strcmp(argv[i], "--name") && i + 1 < argc) { extern char g_osk_auto[64]; strncpy(g_osk_auto, argv[i + 1], 63); }
         if (!strcmp(argv[i], "--input") && i + 1 < argc) { void platform_load_input_script(const char *); platform_load_input_script(argv[i + 1]); }
+        if (!strcmp(argv[i], "--shots-from") && i + 1 < argc) g_shot_from = atoi(argv[i + 1]);
         if (!strcmp(argv[i], "--trace-hle")) g_log_hle = 1;
         else if (!strcmp(argv[i], "--shots") && i + 1 < argc) g_shot_every = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--exit-after") && i + 1 < argc) g_exit_after_us = (uint64_t)atoi(argv[++i]) * 1000000ull;

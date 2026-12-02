@@ -266,12 +266,14 @@ static int64_t do_read(int fd, uint32_t buf, uint32_t len) {
     if (d->type == FD_BLOCK) {  // length and position in sectors
         int64_t total = g_iso_size / 2048;
         if (d->pos + len > total) len = d->pos < total ? (uint32_t)(total - d->pos) : 0;
+        kernel_note_disc_read();
         iso_read(d->pos * 2048, ADDR(buf), len * 2048);
         d->pos += len;
         return len;
     }
     if (d->type == FD_ISO) {
         if (d->pos + len > d->size) len = d->pos < d->size ? (uint32_t)(d->size - d->pos) : 0;
+        kernel_note_disc_read();
         iso_read((int64_t)d->lba * 2048 + d->pos, ADDR(buf), len);
         d->pos += len;
         return len;

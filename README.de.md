@@ -21,9 +21,10 @@ kompiliert. Es läuft kein Emulator.
   an deiner Seite gegen zwei Computergegner
 - Tastatur und Controller: Xbox (XInput), DualSense, DualSense Edge und DualShock 4 (USB oder Bluetooth,
   ohne Zusatzprogramm)
+- **HDR**, Kantenglättung, Farbeinstellungen und schärferes Hochskalieren; Zwischenbilder mit deiner eigenen `Lossless.dll`
 - **Spielstände übernehmen** von einer PSP oder aus PPSSPP
 - Menüs auf Deutsch oder Englisch, Spielsprache Deutsch, Englisch, Französisch, Spanisch oder Italienisch
-- Vollbild, Fenstergrößen, scharfe oder weiche Skalierung, Lautstärkeregler, freie Tastenbelegung
+- Vollbild, Fenstergrößen, scharfe oder weiche Skalierung, Lautstärkeregler, schnelles Laden, freie Tastenbelegung
 
 ## Voraussetzungen
 
@@ -52,7 +53,7 @@ bleiben erhalten.
 Ohne Fenster (z. B. für Skripte):
 
 ```powershell
-EverybodysTennisRecomp-Setup-1.0.0.exe /S /iso="D:\Spiele\Everybodys Tennis.iso" /lang=de
+EverybodysTennisRecomp-Setup-0.2.exe /S /iso="D:\Spiele\Everybodys Tennis.iso" /lang=de
 ```
 
 Weitere Schalter: `/dir=<Ordner>`, `/nodesktop`, `/nostartmenu`, `/importsave` (PPSSPP-Spielstand übernehmen).
@@ -70,12 +71,14 @@ Weitere Schalter: `/dir=<Ordner>`, `/nodesktop`, `/nostartmenu`, `/importsave` (
 | L / R | Q / E | LB / RB bzw. L1 / R1, oder die Trigger |
 | Start / Select | Enter / Rücktaste | Start / Back bzw. Options / Create |
 
-**F11** oder **Alt+Enter** schaltet das Vollbild um. Die Tasten lassen sich im Einstellungsmenü neu belegen,
-Controller haben die feste Belegung oben.
+**F11** oder **Alt+Enter** schaltet das Vollbild um. Tasten und Controller-Knöpfe lassen sich im
+Einstellungsmenü für jeden Spieler neu belegen; die Tabelle zeigt die Voreinstellung.
 
 ## Einstellungsmenü
 
-**Esc** oder **F1** (Controller: **Select + Start** gleichzeitig) öffnet die Einstellungen und hält das Spiel an.
+**Esc** oder **F1** (Controller: **Select + Start** gleichzeitig) öffnet das Pausenmenü.
+Dort gibt es Schnelleinstellungen; unter *Einstellungen* stehen alle Optionen in Reitern (Q/E oder L/R), jede
+mit einer kurzen Erklärung. Bedienbar mit Tastatur, Maus und Controller.
 
 | Eintrag | |
 |---|---|
@@ -84,6 +87,15 @@ Controller haben die feste Belegung oben.
 | Interne Auflösung | 1x (480×272) bis 8x (3840×2176); mit dem Software-Renderer bis 4x |
 | Bildfilter, Skalierung | Scharf oder weich; seitenrichtig, ganzzahlig oder gestreckt |
 | Bildformat | 16:9, 16:10, 3:2, 4:3 |
+| Kantenglättung (MSAA, FXAA), Anisotrope Filterung | Glattere Kanten; schärfere schräg gesehene Flächen (nur mit Grafikkarte) |
+| Steuerung (Reiter) | Spieler 1 oder 2 wählen: Gerät (automatisch, Tastatur, ein bestimmter Controller), Tasten und Controller-Knöpfe je Spieler |
+| Zwischenbilder | Berechnet Bilder dazwischen (2x, 4x oder 8x), Ziel 60, 120, 240 Bilder pro Sekunde oder ohne Grenze. Braucht deine eigene `Lossless.dll` (Programm Lossless Scaling), sie ist nicht enthalten |
+| Farbe (Reiter) | Helligkeit, Kontrast, Sättigung, Leuchten; HDR-Ausgabe für HDR-Bildschirme (nur mit Grafikkarte) |
+| 2D-Grafiken glätten | Glattere Kanten für Menübilder, ab 2x Auflösung (nur mit Grafikkarte) |
+| Scharfe Schrift | Schärfere Kanten für Texte des Spiels, ab 2x Auflösung (nur mit Grafikkarte) |
+| VSync | Wartet bei jedem Bild auf den Bildschirm (nur mit Grafikkarte) |
+| Bildrate bei Überlast senken | Zeigt nur jedes zweite Bild, wenn der PC nicht mitkommt |
+| Schnelles Laden | Lässt Wartezeiten weg, solange das Spiel lautlos lädt |
 | Fenstergröße, Vollbild, Bildrate anzeigen | |
 | Gesamtlautstärke, Musik und Sprache, Effekte | 0–200 % |
 | Menüsprache | Deutsch oder English |
@@ -94,11 +106,13 @@ Die Einstellungen stehen in `tennis.ini` im Installationsordner.
 
 ## Zu zweit an einem PC
 
-1. Zwei Controller anschließen. Controller 1 und die Tastatur steuern Spieler 1, Controller 2 steuert Spieler 2.
+1. Zwei Controller anschließen. Normalerweise steuern Controller 1 und die Tastatur Spieler 1, Controller 2
+   steuert Spieler 2. Im Reiter *Steuerung* lassen sich andere Geräte wählen, auch die
+   Tastatur für Spieler 2 (Ziffernblock).
 2. In den Einstellungen **Spieler 2 im Freien Spiel** auf *Als Gegner* oder *Doppel: als Partner* stellen.
 3. **Hauptmenü → Tennis-Solo → Freies Spiel**:
-   - **Einzel:** Niveau und Gegnerwahl werden übersprungen. Spieler 1 wählt seinen Charakter, danach öffnet
-     sich die Charakterauswahl noch einmal für Spieler 2 (Charakter, Spind, Schläger).
+   - **Einzel:** Niveau und Gegnerwahl gibt es nicht. Spieler 1 wählt (Charakter, Spind, Schläger), danach
+     Spieler 2; ein Schild neben dem Titel zeigt, wer dran ist. Nach einem Match lässt *Charakter ändern* beide neu wählen.
    - **Doppel:** Als Partner wählt Spieler 2 den Partner; als Gegner steuert Spieler 2 einen der Gegner.
 4. Im Match sind die Richtungen des Gegners gespiegelt, damit „runter“ immer zum Netz heißt.
 

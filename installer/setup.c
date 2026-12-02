@@ -592,7 +592,7 @@ static int link_program(const wchar_t *out) {
         FindClose(h);
     }
     swprintf(cmd + n, cap - (size_t)n,
-             L" \"%ls\\sdk\\lib\\libtennisrt.a\" -luser32 -lgdi32 -lwinmm -lmsimg32 -ld3d11 -ldxguid -lsetupapi -lhid -lbcrypt "
+             L" \"%ls\\sdk\\lib\\libtennisrt.a\" -luser32 -lgdi32 -lwinmm -lmsimg32 -ld3d11 -ldxguid -lsetupapi -lhid -lbcrypt -lgdiplus -lcomdlg32 "
              L"-Wl,--stack,16777216",
              g_work);
     int r = run_tool(cmd, g_work);

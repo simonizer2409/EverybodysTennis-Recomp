@@ -29,6 +29,8 @@ static HANDLE g_evt;
 static int16_t g_devbuf[DEV_BUFS][DEV_FRAMES * 2];
 static WAVEHDR g_hdr[DEV_BUFS];
 
+volatile uint32_t g_loud_tick;  // last time something audible was queued
+
 static LONG64 fill(ACh *c) { return c->wr - c->rd; }
 
 static void mix_into(int16_t *out, int frames) {
@@ -121,6 +123,7 @@ void audio_init(void) {
 // queue `n` frames from guest memory into channel `ch` with volumes 0..0x8000
 static void push(ACh *c, uint32_t src, uint32_t n, int lvol, int rvol) {
     LONG64 wr = c->wr;
+    int peak = 0;
     for (uint32_t k = 0; k < n; k++) {
         int l, r;
         if (c->mono) { l = r = (int16_t)RD16(src + k * 2); }
@@ -128,7 +131,11 @@ static void push(ACh *c, uint32_t src, uint32_t n, int lvol, int rvol) {
         int idx = (int)((wr + k) % RING);
         c->ring[idx * 2] = (int16_t)(l * lvol / 0x8000);
         c->ring[idx * 2 + 1] = (int16_t)(r * rvol / 0x8000);
+        int p1 = abs(c->ring[idx * 2]), p2 = abs(c->ring[idx * 2 + 1]);
+        if (p1 > peak) peak = p1;
+        if (p2 > peak) peak = p2;
     }
+    if (peak > 48) g_loud_tick = GetTickCount();
     InterlockedExchange64(&c->wr, wr + n);
 }
 

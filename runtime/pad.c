@@ -63,6 +63,11 @@ static void decode(PadState *s, uint8_t lx, uint8_t ly, uint8_t b0, uint8_t b1, 
     if (b1 & 0x02) b |= B_R;
     if (b1 & 0x10) b |= B_SELECT;  // Create / Share
     if (b1 & 0x20) b |= B_START;   // Options
+    s->raw = b;
+    if (l2 > 64) s->raw |= PR_L2;
+    if (r2 > 64) s->raw |= PR_R2;
+    if (b1 & 0x40) s->raw |= PR_L3;
+    if (b1 & 0x80) s->raw |= PR_R3;
     if (l2 > 64) b |= B_L;
     if (r2 > 64) b |= B_R;
     s->buttons = b;
@@ -201,10 +206,15 @@ static void xinput_state(const XINPUT_STATE *x, PadState *s) {
     if (w & XINPUT_GAMEPAD_B) b |= B_CIRCLE;
     if (w & XINPUT_GAMEPAD_X) b |= B_SQUARE;
     if (w & XINPUT_GAMEPAD_Y) b |= B_TRIANGLE;
-    if ((w & XINPUT_GAMEPAD_LEFT_SHOULDER) || x->Gamepad.bLeftTrigger > 64) b |= B_L;
-    if ((w & XINPUT_GAMEPAD_RIGHT_SHOULDER) || x->Gamepad.bRightTrigger > 64) b |= B_R;
     if (w & XINPUT_GAMEPAD_START) b |= B_START;
     if (w & XINPUT_GAMEPAD_BACK) b |= B_SELECT;
+    if (w & XINPUT_GAMEPAD_LEFT_SHOULDER) b |= B_L;
+    if (w & XINPUT_GAMEPAD_RIGHT_SHOULDER) b |= B_R;
+    s->raw = b;
+    if (x->Gamepad.bLeftTrigger > 64) { s->raw |= PR_L2; b |= B_L; }
+    if (x->Gamepad.bRightTrigger > 64) { s->raw |= PR_R2; b |= B_R; }
+    if (w & XINPUT_GAMEPAD_LEFT_THUMB) s->raw |= PR_L3;
+    if (w & XINPUT_GAMEPAD_RIGHT_THUMB) s->raw |= PR_R3;
     s->buttons = b;
     s->lx = (uint8_t)((x->Gamepad.sThumbLX + 32768) >> 8);
     s->ly = (uint8_t)(255 - ((x->Gamepad.sThumbLY + 32768) >> 8));
@@ -224,7 +234,11 @@ int pad_read(int index, PadState *out) {
             XINPUT_STATE x;
             if (pXInputGetState(i, &x) != ERROR_SUCCESS) { next_probe[i] = GetTickCount() + 2000; continue; }
             next_probe[i] = 0;
-            if (n++ == index) { xinput_state(&x, out); return 1; }
+            if (n++ == index) {
+                xinput_state(&x, out);
+                snprintf(out->id, sizeof(out->id), "xbox%d", (int)i + 1);
+                return 1;
+            }
         }
     }
     if (g_remapper && n > 0) return 0;  // see g_remapper
@@ -235,6 +249,10 @@ int pad_read(int index, PadState *out) {
             *out = g_sony[k].st;
             if (!out->connected) { out->lx = out->ly = 128; }
             out->connected = 1;
+            out->kind = g_sony[k].kind;
+            uint32_t h = 2166136261u;  // the device path tells two equal controllers apart
+            for (const char *q = g_sony[k].path; *q; q++) h = (h ^ (uint8_t)(*q | 32)) * 16777619u;
+            snprintf(out->id, sizeof(out->id), "sony-%08x", (unsigned)h);
             LeaveCriticalSection(&g_pcs);
             return 1;
         }

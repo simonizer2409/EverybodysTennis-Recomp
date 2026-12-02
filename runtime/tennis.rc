@@ -1,0 +1,2 @@
+// program icon (the installer's); the setup replaces it with the game's own icon from the disc
+1 ICON "../installer/setup.ico"

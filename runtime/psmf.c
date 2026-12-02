@@ -262,6 +262,7 @@ static void fill_audio(Player *p, int want) {
 }
 
 static double movie_time(Player *p) {
+    g_movie_us = kernel_time_us();
     if (p->audio_used && p->actx) return (double)p->audio_samples / 44100.0;
     return (kernel_time_us() - p->start_us) / 1e6;
 }

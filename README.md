@@ -21,9 +21,10 @@ emulator is running.
   in doubles against two computer players
 - Keyboard and controllers: Xbox (XInput), DualSense, DualSense Edge and DualShock 4 (USB or Bluetooth, no
   extra software)
+- **HDR**, anti-aliasing, colour settings and sharper scaling; generated pictures with your own `Lossless.dll`
 - **Import your saves** from a PSP or from PPSSPP
 - Menus in German or English, game language English, French, Spanish, German or Italian
-- Fullscreen, window sizes, sharp or smooth scaling, volume controls, key remapping
+- Fullscreen, window sizes, sharp or smooth scaling, volume controls, fast loading, key remapping
 
 ## Requirements
 
@@ -50,7 +51,7 @@ saves and settings are kept.
 The setup can also run silently:
 
 ```powershell
-EverybodysTennisRecomp-Setup-1.0.0.exe /S /iso="D:\Games\Everybodys Tennis.iso" /lang=en
+EverybodysTennisRecomp-Setup-0.2.exe /S /iso="D:\Games\Everybodys Tennis.iso" /lang=en
 ```
 
 Options: `/dir=<folder>`, `/nodesktop`, `/nostartmenu`, `/importsave` (import the PPSSPP save).
@@ -68,12 +69,14 @@ install folder. You are asked whether to keep your saves.
 | L / R | Q / E | LB / RB or L1 / R1, or the triggers |
 | Start / Select | Enter / Backspace | Start / Back or Options / Create |
 
-**F11** or **Alt+Enter** toggles fullscreen. Keys can be remapped in the settings menu; controllers use
-the fixed layout above.
+**F11** or **Alt+Enter** toggles fullscreen. Keys and controller buttons can be remapped for each
+player in the settings menu; the table shows the defaults.
 
 ## Settings menu
 
-**Esc** or **F1** (controller: **Select + Start** together) opens the settings and pauses the game.
+**Esc** or **F1** (controller: **Select + Start** together) opens the pause menu. It has quick settings;
+*Settings* leads to all options in tabs (Q/E or L/R), each with a short explanation. Keyboard, mouse and
+controller all work.
 
 | Setting | |
 |---|---|
@@ -82,6 +85,15 @@ the fixed layout above.
 | Internal resolution | 1x (480×272) up to 8x (3840×2176); up to 4x with the software renderer |
 | Picture filter, Scaling | Sharp or smooth; keep aspect, integer steps or stretched |
 | Picture format | 16:9, 16:10, 3:2, 4:3 |
+| Anti-aliasing (MSAA, FXAA), Anisotropic filtering | Smoother edges; sharper surfaces seen at an angle (graphics card only) |
+| Controls (tab) | Choose player 1 or 2: device (automatic, keyboard, a certain controller), keys and controller buttons for each player |
+| Generated pictures | Computes pictures in between (2x, 4x or 8x) up to a target of 60, 120, 240 pictures per second or no limit. Needs your own `Lossless.dll` (the program Lossless Scaling); it is not included |
+| Colour (tab) | Brightness, contrast, saturation, glow; HDR output for HDR screens (graphics card only) |
+| Smooth 2D pictures | Smoother edges for menu pictures, from 2x resolution (graphics card only) |
+| Sharp text | Sharper edges for the game's text, from 2x resolution (graphics card only) |
+| VSync | Waits for the screen with every picture (graphics card only) |
+| Lower when behind | Shows every second picture when the PC cannot keep up |
+| Fast loading | Leaves out waiting times while the game loads silently |
 | Window size, Fullscreen, Show frame rate | |
 | Master volume, Music and voices, Sound effects | 0–200 % |
 | Menu language | Deutsch or English |
@@ -92,11 +104,13 @@ Settings are stored in `tennis.ini` in the install folder.
 
 ## Two players on one PC
 
-1. Connect two controllers. Controller 1 and the keyboard control player 1, controller 2 controls player 2.
+1. Connect two controllers. By default controller 1 and the keyboard control player 1 and controller 2
+   controls player 2. Other devices can be chosen in the *Controls* tab, also the keyboard for
+   player 2 (number pad).
 2. Open the settings and set **Player 2 in Free Play** to *As opponent* or *Doubles: as partner*.
 3. Go to **Main menu → Tennis Solo → Free Play**:
-   - **Singles:** the level and opponent screens are skipped. Player 1 chooses a character, then the
-     character select opens again for player 2 (character, locker, racket).
+   - **Singles:** there is no level or opponent screen. Player 1 chooses (character, locker, racket), then
+     player 2; a sign next to the title shows whose turn it is. After a match, *Change Character* lets both choose again.
    - **Doubles:** as partner, player 2 picks the partner; as opponent, player 2 controls one of the opponents.
 4. In the match the opponent's directions are mirrored so that "down" always means towards the net.
 
@@ -164,10 +178,10 @@ Building the release setup (needs a finished build and a toolchain that also con
 `python\`):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Version 1.0.0
+powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Version 0.2
 ```
 
-This writes `dist\EverybodysTennisRecomp-Setup-1.0.0.exe` and `dist\SHA256SUMS.txt`. The setup contains
+This writes `dist\EverybodysTennisRecomp-Setup-0.2.exe` and `dist\SHA256SUMS.txt`. The setup contains
 the prebuilt runtime, the recompiler, a trimmed compiler and Python – but no game code or data. The
 folders `game\`, `generated\`, `bin\` and `build\` contain material derived from the game and must never
 be published.

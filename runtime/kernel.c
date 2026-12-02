@@ -6,6 +6,7 @@
 #include <mmsystem.h>
 #include "hle.h"
 #include "log.h"
+#include "settings.h"
 
 enum { TS_READY = 1, TS_WAIT = 2, TS_SUSPEND = 4, TS_DORMANT = 8, TS_DEAD = 16 };
 
@@ -52,13 +53,26 @@ uint32_t kernel_alloc_uid(void) { return g_next_uid++; }
 Thread *kernel_current(void) { return g_cur; }
 int kernel_vblank_count(void) { return g_vblank_count; }
 
-static uint64_t g_pause_us;
+static uint64_t g_pause_us, g_skip_us;  // g_skip_us: waiting time left out by fast loading
 volatile int g_paused;
 void kernel_add_pause(uint64_t us) { g_pause_us += us; }
 uint64_t kernel_time_us(void) {
     LARGE_INTEGER n;
     QueryPerformanceCounter(&n);
-    return (uint64_t)((n.QuadPart - g_qpc0.QuadPart) * 1000000ull / (uint64_t)g_qpf.QuadPart) - g_pause_us;
+    return (uint64_t)((n.QuadPart - g_qpc0.QuadPart) * 1000000ull / (uint64_t)g_qpf.QuadPart) - g_pause_us + g_skip_us;
+}
+
+// Fast loading: while the game reads from the disc, nothing is audible and no movie runs, the guest clock
+// jumps over the time in which every guest thread only waits.
+static uint64_t g_disc_read_us;
+uint64_t g_idle_us, g_movie_us;
+void kernel_note_disc_read(void) { g_disc_read_us = kernel_time_us(); }
+int kernel_fast_loading(void) {
+    if (!g_cfg.fastload || !g_disc_read_us) return 0;
+    uint64_t now = kernel_time_us();
+    if (now - g_disc_read_us > 100000) return 0;
+    if (g_movie_us && now - g_movie_us < 500000) return 0;
+    return GetTickCount() - g_loud_tick > 250;
 }
 
 static Thread *find_thread(uint32_t uid) {
@@ -211,6 +225,7 @@ void cpu_poll(Ctx *c) {
     g_poll_budget = 4096;
     Thread *t = (Thread *)c->thread;
     if (!t || t != g_cur) return;
+    if (g_fg_active) platform_fg_tick();
     uint64_t now = kernel_time_us();
     int need = now >= g_next_vblank;
     for (Thread *w = g_threads; w && !need; w = w->next) {
@@ -514,7 +529,15 @@ void kernel_run(void) {
             for (Thread *w = g_threads; w; w = w->next)
                 if (w->status == TS_WAIT && w->timeout_at && w->timeout_at < next) next = w->timeout_at;
             now = kernel_time_us();
-            if (next > now + 1500) Sleep((DWORD)((next - now) / 1000 > 1 ? 1 : 1));
+            if (g_cfg.framegen) platform_fg_tick();
+            if (kernel_fast_loading()) {
+                if (next > now) g_skip_us += next - now;
+                static uint64_t logged;
+                if (g_debug && g_skip_us - logged > 250000) { logged = g_skip_us; log_msg("fast loading: %llu ms left out so far", (unsigned long long)(g_skip_us / 1000)); }
+                continue;
+            }
+            if (next > now + 1500) Sleep(1);
+            g_idle_us += kernel_time_us() - now;
             continue;
         }
         g_cur = t;

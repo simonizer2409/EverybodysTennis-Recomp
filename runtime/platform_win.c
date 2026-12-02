@@ -4,6 +4,11 @@
 #include <string.h>
 #include <wchar.h>
 #include <windows.h>
+#include <windowsx.h>
+#include <objbase.h>
+#include <gdiplus.h>
+#include <commdlg.h>
+#include <mmsystem.h>
 #include "hle.h"
 #include "log.h"
 #include "settings.h"
@@ -14,7 +19,12 @@ static HWND g_hwnd;
 static uint32_t *g_pixels;    // composed picture, g_pw x g_ph (0x00RRGGBB)
 static int g_pw = 480, g_ph = 272;
 static int g_closed;
-static int g_fps_shown;
+static int g_fps_shown, g_fps_out;  // game pictures and (generated pictures on) all pictures per second
+// "30 fps" or "30 fps -> LSFG 2x -> 60 fps"
+static void fps_text(wchar_t *s, int n) {
+    if (g_gpu && g_cfg.framegen && g_fg_active) swprintf(s, n, L"%d fps -> LSFG %dx -> %d fps", g_fps_shown, 1 << g_cfg.framegen, g_fps_out);
+    else swprintf(s, n, L"%d fps", g_fps_shown);
+}
 void platform_script_tick(void);
 
 // short notices in the picture's corner (e.g. player 2's locker), next to the frame rate
@@ -27,8 +37,10 @@ void platform_notice(const char *utf8) {
 static void overlay_text(wchar_t *s, int n) {
     s[0] = 0;
     int notice = g_notice[0] && (LONG)(g_notice_until - GetTickCount()) > 0;
-    if (g_cfg.show_fps && notice) swprintf(s, n, L"%d fps   %ls", g_fps_shown, g_notice);
-    else if (g_cfg.show_fps) swprintf(s, n, L"%d fps", g_fps_shown);
+    wchar_t f[64];
+    fps_text(f, 64);
+    if (g_cfg.show_fps && notice) swprintf(s, n, L"%ls   %ls", f, g_notice);
+    else if (g_cfg.show_fps) swprintf(s, n, L"%ls", f);
     else if (notice) swprintf(s, n, L"%ls", g_notice);
 }
 
@@ -36,10 +48,18 @@ static const uint32_t g_btn_mask[PB_COUNT] = { 0x10, 0x40, 0x80, 0x20, 0x4000, 0
 static const wchar_t *g_btn_name[2][PB_COUNT] = {
     { L"Hoch", L"Runter", L"Links", L"Rechts", L"Kreuz ✕", L"Kreis ○", L"Quadrat □", L"Dreieck △", L"L", L"R", L"Start", L"Select" },
     { L"Up", L"Down", L"Left", L"Right", L"Cross ✕", L"Circle ○", L"Square □", L"Triangle △", L"L", L"R", L"Start", L"Select" } };
-static const int g_key_default[PB_COUNT][2] = {
+static const int g_key_default[2][PB_COUNT][2] = { {
     { VK_UP, 'W' }, { VK_DOWN, 'S' }, { VK_LEFT, 'A' }, { VK_RIGHT, 'D' }, { 'K', VK_SPACE }, { 'L', 0 },
     { 'J', 0 }, { 'I', 0 }, { 'Q', 0 }, { 'E', 0 }, { VK_RETURN, 0 }, { VK_BACK, VK_SHIFT },
-};
+}, {  // player 2: the number pad
+    { VK_NUMPAD8, 0 }, { VK_NUMPAD5, 0 }, { VK_NUMPAD4, 0 }, { VK_NUMPAD6, 0 }, { VK_NUMPAD0, 0 }, { VK_DECIMAL, 0 },
+    { VK_NUMPAD1, 0 }, { VK_NUMPAD3, 0 }, { VK_NUMPAD7, 0 }, { VK_NUMPAD9, 0 }, { VK_ADD, 0 }, { VK_SUBTRACT, 0 },
+} };
+static uint32_t pad_default(int b) { return g_btn_mask[b] | (b == PB_L ? PR_L2 : b == PB_R ? PR_R2 : 0); }
+static void controls_default(int p) {
+    memcpy(g_cfg.keys[p], g_key_default[p], sizeof(g_cfg.keys[p]));
+    for (int b = 0; b < PB_COUNT; b++) g_cfg.pad[p][b] = pad_default(b);
+}
 static const char *g_btn_ini[PB_COUNT] = { "up", "down", "left", "right", "cross", "circle", "square", "triangle", "l", "r", "start", "select" };
 
 // ---------------------------------------------------------------- settings
@@ -82,11 +102,32 @@ void settings_load(void) {
     g_cfg.res = clampv((int)GetPrivateProfileIntA("video", "resolution", 1, g_ini), 1, 8);
     g_cfg.scale = clampv((int)GetPrivateProfileIntA("video", "scale", 2, g_ini), 1, 6);
     g_cfg.fullscreen = GetPrivateProfileIntA("video", "fullscreen", 0, g_ini) != 0;
-    g_cfg.filter = clampv((int)GetPrivateProfileIntA("video", "filter", 1, g_ini), 0, 1);
+    g_cfg.filter = clampv((int)GetPrivateProfileIntA("video", "filter", 1, g_ini), 0, 2);
+    g_cfg.msaa = clampv((int)GetPrivateProfileIntA("video", "msaa", 2, g_ini), 0, 3);
+    g_cfg.framegen = clampv((int)GetPrivateProfileIntA("framegen", "on", 0, g_ini), 0, 3);
+    g_cfg.fg_limit = clampv((int)GetPrivateProfileIntA("framegen", "limit", 0, g_ini), 0, 3);
+    if (g_cfg.framegen) timeBeginPeriod(1);
+    GetPrivateProfileStringA("framegen", "dll", "", g_cfg.fg_dll, sizeof(g_cfg.fg_dll), g_ini);
+    g_cfg.up2d = GetPrivateProfileIntA("video", "upscale2d", 1, g_ini) != 0;
+    g_cfg.hdr = GetPrivateProfileIntA("color", "hdr", 0, g_ini) != 0;
+    g_cfg.hdr_white = clampv((int)GetPrivateProfileIntA("color", "white", 0, g_ini), 0, 400);
+    if (g_cfg.hdr_white && g_cfg.hdr_white < 80) g_cfg.hdr_white = 80;
+    g_cfg.hdr_gamut = clampv((int)GetPrivateProfileIntA("color", "hdrcolours", 20, g_ini), 0, 100);
+    g_cfg.hdr_boost = clampv((int)GetPrivateProfileIntA("color", "hdrhighlights", 60, g_ini), 0, 100);
+    g_cfg.bright = clampv((int)GetPrivateProfileIntA("color", "brightness", 100, g_ini), 50, 150);
+    g_cfg.contrast = clampv((int)GetPrivateProfileIntA("color", "contrast", 100, g_ini), 50, 150);
+    g_cfg.satur = clampv((int)GetPrivateProfileIntA("color", "saturation", 100, g_ini), 0, 200);
+    g_cfg.bloom = clampv((int)GetPrivateProfileIntA("color", "glow", 0, g_ini), 0, 100);
+    g_cfg.fxaa = GetPrivateProfileIntA("video", "fxaa", 0, g_ini) != 0;
+    g_cfg.aniso = clampv((int)GetPrivateProfileIntA("video", "anisotropic", 4, g_ini), 0, 4);
     g_cfg.scaling = clampv((int)GetPrivateProfileIntA("video", "scaling", 0, g_ini), 0, 2);
     g_cfg.show_fps = GetPrivateProfileIntA("video", "showfps", 0, g_ini) != 0;
     g_cfg.aspect = clampv((int)GetPrivateProfileIntA("video", "aspect", 0, g_ini), 0, 3);
     aspect_apply();
+    g_cfg.vsync = GetPrivateProfileIntA("video", "vsync", 1, g_ini) != 0;
+    g_cfg.lower = GetPrivateProfileIntA("video", "lowerwhenbehind", 1, g_ini) != 0;
+    g_cfg.sharp = GetPrivateProfileIntA("video", "sharptext", 1, g_ini) != 0;
+    g_cfg.fastload = GetPrivateProfileIntA("general", "fastloading", 1, g_ini) != 0;
     g_cfg.versus = clampv((int)GetPrivateProfileIntA("multiplayer", "versus", 0, g_ini), 0, 2);
     // languages: [general] ui_language = de / en (default: the Windows display language),
     // game_language = auto / en / fr / es / de / it
@@ -101,13 +142,17 @@ void settings_load(void) {
     g_cfg.vol_master = clampv((int)GetPrivateProfileIntA("audio", "volume", 100, g_ini), 0, 200);
     g_cfg.vol_music = clampv((int)GetPrivateProfileIntA("audio", "music", 100, g_ini), 0, 200);
     g_cfg.vol_sfx = clampv((int)GetPrivateProfileIntA("audio", "effects", 100, g_ini), 0, 200);
-    for (int b = 0; b < PB_COUNT; b++) {
-        char v[32];
-        g_cfg.keys[b][0] = g_key_default[b][0];
-        g_cfg.keys[b][1] = g_key_default[b][1];
-        if (GetPrivateProfileStringA("keys", g_btn_ini[b], "", v, sizeof(v), g_ini) > 0) {
-            int k1 = 0, k2 = 0;
-            if (sscanf(v, "%d,%d", &k1, &k2) >= 1) { g_cfg.keys[b][0] = k1; g_cfg.keys[b][1] = k2; }
+    for (int p = 0; p < 2; p++) {
+        controls_default(p);
+        GetPrivateProfileStringA("input", p ? "player2" : "player1", "auto", g_cfg.dev[p], sizeof(g_cfg.dev[p]), g_ini);
+        for (int b = 0; b < PB_COUNT; b++) {
+            char v[32];
+            if (GetPrivateProfileStringA(p ? "keys2" : "keys", g_btn_ini[b], "", v, sizeof(v), g_ini) > 0) {
+                int k1 = 0, k2 = 0;
+                if (sscanf(v, "%d,%d", &k1, &k2) >= 1) { g_cfg.keys[p][b][0] = k1; g_cfg.keys[p][b][1] = k2; }
+            }
+            if (GetPrivateProfileStringA(p ? "pad2" : "pad1", g_btn_ini[b], "", v, sizeof(v), g_ini) > 0)
+                g_cfg.pad[p][b] = (uint32_t)strtoul(v, NULL, 16);
         }
     }
 }
@@ -124,19 +169,43 @@ void settings_save(void) {
     wr_int("video", "scale", g_cfg.scale);
     wr_int("video", "fullscreen", g_cfg.fullscreen);
     wr_int("video", "filter", g_cfg.filter);
+    wr_int("video", "msaa", g_cfg.msaa);
+    wr_int("framegen", "on", g_cfg.framegen);
+    wr_int("framegen", "limit", g_cfg.fg_limit);
+    if (g_cfg.fg_dll[0]) WritePrivateProfileStringA("framegen", "dll", g_cfg.fg_dll, g_ini);
+    wr_int("video", "upscale2d", g_cfg.up2d);
+    wr_int("color", "hdr", g_cfg.hdr);
+    wr_int("color", "white", g_cfg.hdr_white);
+    wr_int("color", "hdrcolours", g_cfg.hdr_gamut);
+    wr_int("color", "hdrhighlights", g_cfg.hdr_boost);
+    wr_int("color", "brightness", g_cfg.bright);
+    wr_int("color", "contrast", g_cfg.contrast);
+    wr_int("color", "saturation", g_cfg.satur);
+    wr_int("color", "glow", g_cfg.bloom);
+    wr_int("video", "fxaa", g_cfg.fxaa);
+    wr_int("video", "anisotropic", g_cfg.aniso);
     wr_int("video", "scaling", g_cfg.scaling);
     wr_int("video", "showfps", g_cfg.show_fps);
     wr_int("video", "aspect", g_cfg.aspect);
+    wr_int("video", "vsync", g_cfg.vsync);
+    wr_int("video", "lowerwhenbehind", g_cfg.lower);
+    wr_int("video", "sharptext", g_cfg.sharp);
+    wr_int("general", "fastloading", g_cfg.fastload);
     wr_int("multiplayer", "versus", g_cfg.versus);
     WritePrivateProfileStringA("general", "ui_language", g_cfg.ui_lang ? "en" : "de", g_ini);
     WritePrivateProfileStringA("general", "game_language", g_lang_code[g_cfg.game_lang], g_ini);
     wr_int("audio", "volume", g_cfg.vol_master);
     wr_int("audio", "music", g_cfg.vol_music);
     wr_int("audio", "effects", g_cfg.vol_sfx);
-    for (int b = 0; b < PB_COUNT; b++) {
-        char s[32];
-        snprintf(s, sizeof(s), "%d,%d", g_cfg.keys[b][0], g_cfg.keys[b][1]);
-        WritePrivateProfileStringA("keys", g_btn_ini[b], s, g_ini);
+    for (int p = 0; p < 2; p++) {
+        WritePrivateProfileStringA("input", p ? "player2" : "player1", g_cfg.dev[p], g_ini);
+        for (int b = 0; b < PB_COUNT; b++) {
+            char s[32];
+            snprintf(s, sizeof(s), "%d,%d", g_cfg.keys[p][b][0], g_cfg.keys[p][b][1]);
+            WritePrivateProfileStringA(p ? "keys2" : "keys", g_btn_ini[b], s, g_ini);
+            snprintf(s, sizeof(s), "%X", (unsigned)g_cfg.pad[p][b]);
+            WritePrivateProfileStringA(p ? "pad2" : "pad1", g_btn_ini[b], s, g_ini);
+        }
     }
 }
 
@@ -144,6 +213,13 @@ void settings_save(void) {
 
 static int g_fullscreen;
 static WINDOWPLACEMENT g_wp = { sizeof(WINDOWPLACEMENT) };
+
+static int g_menu_open;
+static void cursor_update(void) {  // hidden in fullscreen, except in the menu
+    static int shown = 1;
+    int want = !g_fullscreen || g_menu_open;
+    if (want != shown) { ShowCursor(want); shown = want; }
+}
 
 static void set_fullscreen(int on) {
     if (on == g_fullscreen) return;
@@ -155,14 +231,13 @@ static void set_fullscreen(int on) {
             SetWindowPos(g_hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
                          mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
         }
-        ShowCursor(FALSE);
     } else {
         SetWindowLongA(g_hwnd, GWL_STYLE, style | WS_OVERLAPPEDWINDOW);
         SetWindowPlacement(g_hwnd, &g_wp);
         SetWindowPos(g_hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
-        ShowCursor(TRUE);
     }
     g_fullscreen = on;
+    cursor_update();
     g_cfg.fullscreen = on;
     InvalidateRect(g_hwnd, NULL, FALSE);
 }
@@ -175,8 +250,9 @@ static void apply_window_size(void) {
 }
 
 static void update_title(void) {
-    wchar_t t[160];
-    swprintf(t, 160, L"Everybody's Tennis (Recomp) - %d fps%ls", g_fps_shown,
+    wchar_t t[160], f[64];
+    fps_text(f, 64);
+    swprintf(t, 160, L"Everybody's Tennis (Recomp) - %ls%ls", f,
              g_fullscreen ? L"" : TR(L"  [Esc: Menü, F11: Vollbild]", L"  [Esc: menu, F11: fullscreen]"));
     SetWindowTextW(g_hwnd, t);
 }
@@ -184,8 +260,8 @@ static void update_title(void) {
 // ---------------------------------------------------------------- menu
 
 enum { MI_RESUME, MI_VERSUS, MI_RENDERER, MI_RES, MI_FILTER, MI_SCALING, MI_ASPECT, MI_SIZE, MI_FULL, MI_FPS, MI_VOL, MI_MUSIC, MI_SFX,
-       MI_LANG, MI_GAMELANG, MI_KEYS, MI_QUIT, MI_COUNT };
-static int g_menu_open, g_menu_sel, g_menu_page;  // page 0 main, 1 keys
+       MI_LANG, MI_GAMELANG, MI_KEYS, MI_SETTINGS, MI_KEYRESET, MI_VSYNC, MI_LOWER, MI_FASTLOAD, MI_SHARP, MI_MSAA, MI_FXAA, MI_ANISO, MI_DEV, MI_PLAYER, MI_FRAMEGEN, MI_FGLIMIT, MI_FGDLL, MI_UP2D, MI_HDR, MI_HDRWHITE, MI_HDRGAMUT, MI_HDRBOOST, MI_BRIGHT, MI_CONTRAST, MI_SATUR, MI_BLOOM, MI_COLRESET, MI_QUIT, MI_COUNT };
+static int g_menu_sel, g_menu_page;  // pages: see menu.inc
 static int g_capture = -1;                         // key page: button waiting for a key press
 static int g_input_block;                          // after closing: ignore input until everything is released
 
@@ -201,6 +277,89 @@ static void key_label(int vk, wchar_t *out, int n) {
     if (vk == VK_INSERT || vk == VK_DELETE || vk == VK_HOME || vk == VK_END || vk == VK_PRIOR || vk == VK_NEXT) sc |= 1 << 24;
     if (!GetKeyNameTextW(sc, out, n)) swprintf(out, n, TR(L"Taste %d", L"Key %d"), vk);
 }
+
+// ---------------------------------------------------------------- which device belongs to which player
+
+static int dev_is(int p, const char *what) { return !_stricmp(g_cfg.dev[p], what); }
+static int dev_auto(int p) { return dev_is(p, "auto"); }
+static int pad_by_id(const char *id, PadState *ps) {
+    for (int i = 0; i < 8 && pad_read(i, ps); i++) if (!_stricmp(ps->id, id)) return 1;
+    return 0;
+}
+// the controller of a player. "auto": player 1 gets the first controller nobody chose, player 2 the next one
+static int player_pad(int p, PadState *ps) {
+    if (dev_is(p, "keyboard")) return 0;
+    if (!dev_auto(p) && pad_by_id(g_cfg.dev[p], ps)) return 1;
+    if (!dev_auto(p) && p == 1) return 0;  // player 1 falls back to "auto" when the chosen controller is missing
+    int want = p == 1 && (dev_auto(0) || (!dev_is(0, "keyboard") && !pad_by_id(g_cfg.dev[0], ps))) ? 1 : 0;
+    for (int i = 0; i < 8 && pad_read(i, ps); i++) {
+        if (!dev_auto(1 - p) && !_stricmp(ps->id, g_cfg.dev[1 - p])) continue;
+        if (want-- == 0) return 1;
+    }
+    return 0;
+}
+// player 1 has the keyboard unless a (connected) controller was chosen; player 2 only when chosen
+static int player_keyboard(int p) {
+    PadState ps;
+    if (dev_is(p, "keyboard")) return 1;
+    return p == 0 && (dev_auto(0) || !pad_by_id(g_cfg.dev[0], &ps));
+}
+static int key(int vk);
+static uint32_t player_buttons(int p) {
+    uint32_t b = 0;
+    PadState ps;
+    if (player_keyboard(p))
+        for (int i = 0; i < PB_COUNT; i++)
+            if (key(g_cfg.keys[p][i][0]) || key(g_cfg.keys[p][i][1])) b |= g_btn_mask[i];
+    if (player_pad(p, &ps))
+        for (int i = 0; i < PB_COUNT; i++) if (ps.raw & g_cfg.pad[p][i]) b |= g_btn_mask[i];
+    return b;
+}
+static void player_analog(int p, uint8_t *x, uint8_t *y) {
+    PadState ps;
+    *x = *y = 128;
+    if (player_pad(p, &ps)) { *x = ps.lx; *y = ps.ly; }
+}
+static void pad_label(const PadState *ps, int number, wchar_t *v, int n) {
+    swprintf(v, n, L"%d: %ls", number, ps->kind == 1 ? L"DualSense" : ps->kind == 2 ? L"DualShock 4" : TR(L"Xbox-Controller", L"Xbox controller"));
+}
+static void device_name(int p, wchar_t *v, int n) {
+    PadState ps;
+    if (dev_is(p, "keyboard")) { wcsncpy(v, TR(L"Tastatur", L"Keyboard"), n); return; }
+    if (dev_auto(p)) {
+        wcsncpy(v, p ? TR(L"Automatisch (Controller)", L"Automatic (controller)") : TR(L"Automatisch (Tastatur und Controller)", L"Automatic (keyboard and controller)"), n);
+        return;
+    }
+    for (int i = 0; i < 8 && pad_read(i, &ps); i++) if (!_stricmp(ps.id, g_cfg.dev[p])) { pad_label(&ps, i + 1, v, n); return; }
+    wcsncpy(v, TR(L"Controller (nicht verbunden)", L"Controller (not connected)"), n);
+}
+static void device_step(int p, int d) {  // auto, keyboard, connected controllers
+    char list[10][24] = { "auto", "keyboard" };
+    int n = 2, cur = -1;
+    PadState ps;
+    for (int i = 0; i < 8 && pad_read(i, &ps); i++) strcpy(list[n++], ps.id);
+    for (int i = 0; i < n; i++) if (dev_is(p, list[i])) cur = i;
+    cur = cur < 0 ? 0 : (cur + n + d) % n;
+    strcpy(g_cfg.dev[p], list[cur]);
+    // one controller cannot belong to both players
+    if (cur > 1 && dev_is(1 - p, list[cur])) strcpy(g_cfg.dev[1 - p], "auto");
+}
+static const wchar_t *raw_name(uint32_t bit) {
+    switch (bit) {
+    case 0x10: return L"↑"; case 0x40: return L"↓"; case 0x80: return L"←"; case 0x20: return L"→";
+    case 0x4000: return L"✕/A"; case 0x2000: return L"○/B"; case 0x8000: return L"□/X"; case 0x1000: return L"△/Y";
+    case 0x100: return L"L1"; case 0x200: return L"R1"; case 0x8: return L"Start"; case 0x1: return L"Select";
+    case PR_L2: return L"L2"; case PR_R2: return L"R2"; case PR_L3: return L"L3"; case PR_R3: return L"R3";
+    }
+    return L"?";
+}
+static void pad_map_text(uint32_t m, wchar_t *v, int n) {
+    v[0] = 0;
+    if (!m) wcsncpy(v, L"–", n);
+    for (uint32_t b = 1; b && b <= PR_R3; b <<= 1)
+        if (m & b) { if (v[0]) wcsncat(v, L" / ", n - wcslen(v) - 1); wcsncat(v, raw_name(b), n - wcslen(v) - 1); }
+}
+static int menu_player(void);
 
 static void item_text(int i, wchar_t *l, wchar_t *v, int n) {
     const wchar_t *on = TR(L"An", L"On"), *off = TR(L"Aus", L"Off");
@@ -228,7 +387,8 @@ static void item_text(int i, wchar_t *l, wchar_t *v, int n) {
     }
     case MI_FILTER:
         wcsncpy(l, TR(L"Bildfilter", L"Picture filter"), n);
-        wcsncpy(v, g_cfg.filter ? TR(L"Weich", L"Smooth") : TR(L"Scharf", L"Sharp"), n);
+        wcsncpy(v, g_cfg.filter == 2 ? TR(L"Upscaling mit Schärfung", L"Upscaling with sharpening") :
+                   g_cfg.filter ? TR(L"Weich", L"Smooth") : TR(L"Scharf", L"Sharp"), n);
         break;
     case MI_SCALING: {
         const wchar_t *scal[] = { TR(L"Seitenrichtig", L"Keep aspect"), TR(L"Ganzzahlig", L"Integer steps"), TR(L"Gestreckt", L"Stretched") };
@@ -260,183 +420,67 @@ static void item_text(int i, wchar_t *l, wchar_t *v, int n) {
         if (g_game_lang_started >= 0 && g_cfg.game_lang != g_game_lang_started)
             wcsncat(v, TR(L" – nach Neustart", L" – after restart"), n - wcslen(v) - 1);
         break;
-    case MI_KEYS: wcsncpy(l, TR(L"Tastenbelegung …", L"Key bindings …"), n); break;
+    case MI_KEYS: wcsncpy(l, TR(L"Steuerung", L"Controls"), n); break;
+    case MI_VSYNC: wcsncpy(l, L"VSync", n); wcsncpy(v, g_cfg.vsync ? on : off, n); break;
+    case MI_LOWER: wcsncpy(l, TR(L"Bildrate bei Überlast senken", L"Lower when behind"), n); wcsncpy(v, g_cfg.lower ? on : off, n); break;
+    case MI_FASTLOAD: wcsncpy(l, TR(L"Schnelles Laden", L"Fast loading"), n); wcsncpy(v, g_cfg.fastload ? on : off, n); break;
+    case MI_SHARP: wcsncpy(l, TR(L"Scharfe Schrift", L"Sharp text"), n); wcsncpy(v, g_cfg.sharp ? on : off, n); break;
+    case MI_MSAA:
+        wcsncpy(l, TR(L"Kantenglättung (MSAA)", L"Anti-aliasing (MSAA)"), n);
+        if (g_cfg.msaa) swprintf(v, n, L"%dx", 1 << g_cfg.msaa); else wcsncpy(v, off, n);
+        break;
+    case MI_ANISO:
+        wcsncpy(l, TR(L"Anisotrope Filterung", L"Anisotropic filtering"), n);
+        if (g_cfg.aniso) swprintf(v, n, L"%dx", 1 << g_cfg.aniso); else wcsncpy(v, off, n);
+        break;
+    case MI_FRAMEGEN: {
+        char path[MAX_PATH];
+        wcsncpy(l, TR(L"Zwischenbilder (LSFG)", L"Generated pictures (LSFG)"), n);
+        if (!g_cfg.framegen) wcsncpy(v, off, n);
+        else if (!g_gpu) wcsncpy(v, TR(L"Nur mit Grafikkarte", L"Graphics card only"), n);
+        else if (!fg_dll_path(path, sizeof(path))) wcsncpy(v, TR(L"Lossless.dll fehlt", L"Lossless.dll missing"), n);
+        else if (fg_failed()) wcsncpy(v, TR(L"Lossless.dll passt nicht", L"Lossless.dll does not fit"), n);
+        else swprintf(v, n, L"%dx", 1 << g_cfg.framegen);
+        break;
+    }
+    case MI_FGLIMIT: {
+        wcsncpy(l, TR(L"Zwischenbilder: Ziel", L"Generated pictures: target"), n);
+        const wchar_t *t[4] = { L"60 fps", L"120 fps", L"240 fps", L"Max." };
+        wcsncpy(v, t[g_cfg.fg_limit & 3], n);
+        break;
+    }
+    case MI_FGDLL: wcsncpy(l, TR(L"Lossless.dll auswählen …", L"Choose Lossless.dll …"), n); break;
+    case MI_UP2D: wcsncpy(l, TR(L"2D-Grafiken glätten", L"Smooth 2D pictures"), n); wcsncpy(v, g_cfg.up2d ? on : off, n); break;
+    case MI_HDR: {
+        wcsncpy(l, TR(L"HDR-Ausgabe", L"HDR output"), n);
+        int st = gpu_hdr_state();
+        wcsncpy(v, g_cfg.hdr ? on : off, n);
+        if (!g_gpu) wcsncpy(v, TR(L"Nur mit Grafikkarte", L"Graphics card only"), n);
+        else if (st == 3) wcsncat(v, TR(L" – nach Neustart", L" – after restart"), n - wcslen(v) - 1);
+        else if (st == 2) wcsncat(v, TR(L" – HDR ist in Windows aus", L" – HDR is off in Windows"), n - wcslen(v) - 1);
+        break;
+    }
+    case MI_HDRWHITE: wcsncpy(l, TR(L"HDR: Helligkeit von Weiß", L"HDR: brightness of white"), n); if (g_cfg.hdr_white) swprintf(v, n, L"%d Nits", g_cfg.hdr_white);
+        else swprintf(v, n, TR(L"Wie in Windows (%d Nits)", L"As in Windows (%d nits)"), (int)(gpu_hdr_white() + 0.5f));
+        break;
+    case MI_HDRGAMUT: wcsncpy(l, TR(L"HDR: kräftige Farben", L"HDR: vivid colours"), n); swprintf(v, n, L"%d %%", g_cfg.hdr_gamut); break;
+    case MI_HDRBOOST: wcsncpy(l, TR(L"HDR: Stärke heller Stellen", L"HDR: strength of bright areas"), n); swprintf(v, n, L"%d %%", g_cfg.hdr_boost); break;
+    case MI_BRIGHT: wcsncpy(l, TR(L"Helligkeit", L"Brightness"), n); swprintf(v, n, L"%d %%", g_cfg.bright); break;
+    case MI_CONTRAST: wcsncpy(l, TR(L"Kontrast", L"Contrast"), n); swprintf(v, n, L"%d %%", g_cfg.contrast); break;
+    case MI_SATUR: wcsncpy(l, TR(L"Farbsättigung", L"Colour saturation"), n); swprintf(v, n, L"%d %%", g_cfg.satur); break;
+    case MI_BLOOM: wcsncpy(l, TR(L"Leuchten heller Stellen", L"Glow of bright areas"), n); swprintf(v, n, L"%d %%", g_cfg.bloom); break;
+    case MI_COLRESET: wcsncpy(l, TR(L"Farben zurücksetzen", L"Reset colours"), n); break;
+    case MI_FXAA: wcsncpy(l, TR(L"Kantenglättung (FXAA)", L"Anti-aliasing (FXAA)"), n); wcsncpy(v, g_cfg.fxaa ? on : off, n); break;
+    case MI_PLAYER: wcsncpy(l, TR(L"Belegung für", L"Controls of"), n); wcsncpy(v, menu_player() ? TR(L"Spieler 2", L"Player 2") : TR(L"Spieler 1", L"Player 1"), n); break;
+    case MI_DEV: wcsncpy(l, TR(L"Gerät", L"Device"), n); device_name(menu_player(), v, n); break;
+    case MI_SETTINGS: wcsncpy(l, TR(L"Einstellungen", L"Settings"), n); break;
+    case MI_KEYRESET: wcsncpy(l, TR(L"Standard wiederherstellen", L"Restore defaults"), n); break;
     case MI_QUIT: wcsncpy(l, TR(L"Spiel beenden", L"Quit game"), n); break;
     }
 }
 
-static int menu_count(void) { return g_menu_page == 0 ? MI_COUNT : PB_COUNT + 2; }
-
-static uint32_t g_disp_fb, g_disp_stride, g_disp_fmt;  // last displayed PSP framebuffer
-static int g_force_present;
-static void ensure_pixels(void) { if (!g_pixels) g_pixels = malloc((size_t)480 * 8 * 272 * 8 * 4); }  // up to 8x
-
-static void menu_open(void) {
-    if (g_menu_open) return;
-    g_menu_open = 1; g_menu_sel = 0; g_menu_page = 0; g_capture = -1;
-    if (g_gpu && g_disp_fb) {  // the menu is drawn by GDI over a still of the GPU picture
-        ensure_pixels();
-        int n = gpu_read_display(g_disp_fb, (int)g_disp_stride, (int)g_disp_fmt, g_pixels);
-        if (n) { g_pw = 480 * n; g_ph = 272 * n; }
-    }
-    InvalidateRect(g_hwnd, NULL, FALSE);
-}
-static void menu_close(void) {
-    g_menu_open = 0;
-    g_capture = -1;
-    g_input_block = 1;
-    g_force_present = 1;
-    settings_save();
-    InvalidateRect(g_hwnd, NULL, FALSE);
-}
-
-// dir: -1 left, +1 right, 0 confirm
-static void menu_change(int dir) {
-    if (g_menu_page == 1) {
-        if (dir) return;
-        if (g_menu_sel < PB_COUNT) g_capture = g_menu_sel;
-        else if (g_menu_sel == PB_COUNT) memcpy(g_cfg.keys, g_key_default, sizeof(g_cfg.keys));
-        else { g_menu_page = 0; g_menu_sel = MI_KEYS; }
-        return;
-    }
-    int step = dir ? dir : 1;
-    switch (g_menu_sel) {
-    case MI_RESUME: if (!dir) menu_close(); break;
-    case MI_VERSUS: g_cfg.versus = (g_cfg.versus + 3 + step) % 3; break;
-    case MI_RENDERER: g_cfg.renderer = !g_cfg.renderer; break;
-    case MI_RES:
-        g_cfg.res = dir ? clampv(g_cfg.res + dir, 1, render_max_resolution()) : (g_cfg.res % render_max_resolution()) + 1;
-        render_set_resolution(g_cfg.res);
-        break;
-    case MI_FILTER: g_cfg.filter = !g_cfg.filter; break;
-    case MI_SCALING: g_cfg.scaling = (g_cfg.scaling + 3 + step) % 3; break;
-    case MI_ASPECT: g_cfg.aspect = (g_cfg.aspect + 4 + step) % 4; aspect_apply(); apply_window_size(); break;
-    case MI_SIZE:
-        g_cfg.scale = dir ? clampv(g_cfg.scale + dir, 1, 6) : (g_cfg.scale % 6) + 1;
-        apply_window_size();
-        break;
-    case MI_FULL: set_fullscreen(!g_fullscreen); break;
-    case MI_FPS: g_cfg.show_fps = !g_cfg.show_fps; break;
-    case MI_VOL: g_cfg.vol_master = clampv(g_cfg.vol_master + step * 10, 0, 200); break;
-    case MI_MUSIC: g_cfg.vol_music = clampv(g_cfg.vol_music + step * 10, 0, 200); break;
-    case MI_SFX: g_cfg.vol_sfx = clampv(g_cfg.vol_sfx + step * 10, 0, 200); break;
-    case MI_LANG: g_cfg.ui_lang = !g_cfg.ui_lang; update_title(); break;
-    case MI_GAMELANG: g_cfg.game_lang = (g_cfg.game_lang + 6 + step) % 6; break;
-    case MI_KEYS: if (!dir) { g_menu_page = 1; g_menu_sel = 0; } break;
-    case MI_QUIT: if (!dir) g_closed = 1; break;
-    }
-}
-
-static void menu_back(void) {
-    if (g_capture >= 0) g_capture = -1;
-    else if (g_menu_page == 1) { g_menu_page = 0; g_menu_sel = MI_KEYS; }
-    else menu_close();
-}
-
-static void menu_nav(int d) {
-    int n = menu_count();
-    g_menu_sel = (g_menu_sel + n + d) % n;
-}
-
-static void menu_key(int vk) {
-    if (g_capture >= 0) {
-        if (vk == VK_ESCAPE) { g_capture = -1; }
-        else {
-            // a key belongs to one button only
-            for (int b = 0; b < PB_COUNT; b++)
-                for (int k = 0; k < 2; k++)
-                    if (g_cfg.keys[b][k] == vk) g_cfg.keys[b][k] = 0;
-            g_cfg.keys[g_capture][0] = vk;
-            g_cfg.keys[g_capture][1] = 0;
-            g_capture = -1;
-        }
-    } else switch (vk) {
-        case VK_UP: menu_nav(-1); break;
-        case VK_DOWN: menu_nav(1); break;
-        case VK_LEFT: menu_change(-1); break;
-        case VK_RIGHT: menu_change(1); break;
-        case VK_RETURN: case VK_SPACE: case 'K': menu_change(0); break;
-        case VK_ESCAPE: case VK_F1: case VK_BACK: menu_back(); break;
-        default: break;
-        }
-    InvalidateRect(g_hwnd, NULL, FALSE);
-}
-
-static void draw_menu(HDC dc, int cw, int ch) {
-    // darken the frozen game picture
-    HDC sh = CreateCompatibleDC(dc);
-    BITMAPINFO bi = { 0 };
-    bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
-    bi.bmiHeader.biWidth = 1; bi.bmiHeader.biHeight = 1; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
-    void *bits;
-    HBITMAP bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
-    *(uint32_t *)bits = 0;
-    HGDIOBJ old = SelectObject(sh, bm);
-    BLENDFUNCTION bf = { AC_SRC_OVER, 0, 170, 0 };
-    AlphaBlend(dc, 0, 0, cw, ch, sh, 0, 0, 1, 1, bf);
-    SelectObject(sh, old);
-    DeleteObject(bm);
-    DeleteDC(sh);
-
-    int n = menu_count();
-    int lh = ch / (n + 6);
-    if (lh > 46) lh = 46;
-    if (lh < 14) lh = 14;
-    HFONT f = CreateFontW(-lh * 7 / 10, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    HFONT fb = CreateFontW(-lh * 9 / 10, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    SetBkMode(dc, TRANSPARENT);
-    int pw = lh * 20;
-    if (pw > cw - 20) pw = cw - 20;
-    int px = (cw - pw) / 2, py = (ch - lh * (n + 3)) / 2;
-    HGDIOBJ of = SelectObject(dc, fb);
-    SetTextColor(dc, RGB(255, 255, 255));
-    RECT r = { px, py, px + pw, py + lh * 3 / 2 };
-    DrawTextW(dc, g_menu_page == 0 ? TR(L"Einstellungen", L"Settings") : TR(L"Tastenbelegung", L"Key bindings"), -1, &r,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    SelectObject(dc, f);
-    py += lh * 2;
-    HBRUSH hl = CreateSolidBrush(RGB(0, 103, 192));
-    for (int i = 0; i < n; i++) {
-        wchar_t l[96], v[96];
-        if (g_menu_page == 0) item_text(i, l, v, 96);
-        else if (i < PB_COUNT) {
-            wchar_t a[40], b[40];
-            wcsncpy(l, g_btn_name[g_cfg.ui_lang][i], 96);
-            if (g_capture == i) wcsncpy(v, TR(L"Taste drücken … (Esc: abbrechen)", L"Press a key … (Esc: cancel)"), 96);
-            else {
-                key_label(g_cfg.keys[i][0], a, 40);
-                key_label(g_cfg.keys[i][1], b, 40);
-                if (g_cfg.keys[i][1]) swprintf(v, 96, L"%ls / %ls", a, b); else wcsncpy(v, a, 96);
-            }
-        } else if (i == PB_COUNT) { wcsncpy(l, TR(L"Standard wiederherstellen", L"Restore defaults"), 96); v[0] = 0; }
-        else { wcsncpy(l, TR(L"Zurück", L"Back"), 96); v[0] = 0; }
-        RECT row = { px, py + i * lh, px + pw, py + (i + 1) * lh };
-        if (i == g_menu_sel) {
-            RECT b = row;
-            b.left -= lh / 3; b.right += lh / 3;
-            FillRect(dc, &b, hl);
-        }
-        SetTextColor(dc, RGB(255, 255, 255));
-        DrawTextW(dc, l, -1, &row, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        if (v[0]) {
-            SetTextColor(dc, i == g_menu_sel ? RGB(255, 255, 255) : RGB(190, 200, 215));
-            wchar_t vv[110];
-            if (g_menu_page == 0 && i == g_menu_sel && i != MI_RESUME && i != MI_KEYS && i != MI_QUIT) swprintf(vv, 110, L"‹  %ls  ›", v);
-            else wcsncpy(vv, v, 110);
-            DrawTextW(dc, vv, -1, &row, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-        }
-    }
-    SetTextColor(dc, RGB(150, 160, 175));
-    RECT hint = { px, py + n * lh + lh / 3, px + pw, py + (n + 1) * lh + lh / 3 };
-    SelectObject(dc, f);
-    DrawTextW(dc, g_menu_page == 0 ? TR(L"←→ ändern · Enter/A wählen · Esc/B zurück", L"←→ change · Enter/A select · Esc/B back")
-                                   : TR(L"Enter/A neu belegen · Esc/B zurück", L"Enter/A rebind · Esc/B back"), -1, &hint,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-    SelectObject(dc, of);
-    DeleteObject(hl);
-    DeleteObject(f);
-    DeleteObject(fb);
-}
+#include "menu.inc"
+#include "banner.inc"
 
 // ---------------------------------------------------------------- painting
 
@@ -514,6 +558,7 @@ static void paint(HDC wdc) {
         DeleteObject(f);
     }
     if (g_menu_open) draw_menu(mdc, cw, ch);
+    else banner_paint(mdc, &p);
     if (g_gpu) {
         GdiFlush();
         gpu_resize(cw, ch);
@@ -570,6 +615,11 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (g_menu_open) { menu_key((int)w); return 0; }
         if ((w == VK_ESCAPE || w == VK_F1) ) { menu_open(); return 0; }
         break;
+    case WM_MOUSEMOVE: if (g_menu_open) menu_mouse_move(GET_X_LPARAM(l), GET_Y_LPARAM(l)); break;
+    case WM_LBUTTONDOWN: if (g_menu_open) { menu_mouse_click(GET_X_LPARAM(l), GET_Y_LPARAM(l)); return 0; } break;
+    case WM_MOUSEWHEEL:
+        if (g_menu_open && g_capture < 0) { menu_nav(GET_WHEEL_DELTA_WPARAM(w) > 0 ? -1 : 1); InvalidateRect(h, NULL, FALSE); return 0; }
+        break;
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(h, &ps);
@@ -602,8 +652,10 @@ void platform_init(void) {
 }
 
 static uint32_t pad_buttons(void) {
-    PadState ps;
-    return pad_read(0, &ps) ? ps.buttons : 0;
+    PadState ps;  // every controller can work the menu
+    uint32_t b = 0;
+    for (int i = 0; i < 8 && pad_read(i, &ps); i++) b |= ps.buttons;
+    return b;
 }
 
 // While the menu is open the game is paused: the scheduler stays here and the guest clock stops.
@@ -614,7 +666,7 @@ static void menu_loop(void) {
     g_paused = 1;
     uint32_t prev = pad_buttons();
     DWORD rep_at = 0;
-    int rep_dir = 0;
+    int rep_dir = 0, cap_fresh = 1;
     while (g_menu_open && !g_closed) {
         MSG msg;
         while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageA(&msg); }
@@ -625,12 +677,21 @@ static void menu_loop(void) {
             if (down & 0x40) { menu_key(VK_DOWN); rep_dir = 1; rep_at = GetTickCount() + 400; }
             if (down & 0x80) menu_key(VK_LEFT);
             if (down & 0x20) menu_key(VK_RIGHT);
+            if (down & 0x100) menu_key(VK_PRIOR);
+            if (down & 0x200) menu_key(VK_NEXT);
             if (down & 0x4000) menu_key(VK_RETURN);
             if (down & (0x2000 | 0x1)) menu_key(VK_ESCAPE);
             if (down & 0x8) menu_close();
             if (!(b & 0x50)) rep_dir = 0;
             else if (rep_dir && GetTickCount() >= rep_at) { menu_key(rep_dir < 0 ? VK_UP : VK_DOWN); rep_at = GetTickCount() + 90; }
         }
+        // key binding: a button of the player's controller
+        static uint32_t cap_prev;
+        PadState cps;
+        uint32_t raw = g_menu_page == PG_CONTROLS && player_pad(menu_player(), &cps) ? cps.raw : 0, cdown = raw & ~cap_prev;
+        cap_prev = raw;
+        if (g_capture >= 0 && cdown && !cap_fresh) capture_pad(cdown & (0u - cdown));
+        cap_fresh = g_capture < 0;
         platform_script_tick();
         Sleep(15);
     }
@@ -650,6 +711,7 @@ int platform_pump(void) {
     return !g_closed;
 }
 
+int g_shot_from = 0;    // --shots-from N: only from this frame on
 int g_shot_every = 0;  // --shots N: write a BMP every N presented frames (debugging)
 static int g_present_count;
 
@@ -677,14 +739,53 @@ void platform_present(uint32_t fb, int stride, int fmt) {
     static int fps_frames;
     static uint32_t last_fb;
     uint64_t now = kernel_time_us();
-    if (fb != last_fb) fps_frames++;
+    int flip = fb != last_fb, skip = 0;
     last_fb = fb;
+    // lower when behind: the PC had little idle time and fewer than 28 pictures in the last second;
+    // then every second picture is not shown, for 5 seconds, before full speed is tried again
+    static int lowered, odd;
+    static uint64_t lowered_at;
+    if (!g_cfg.lower) lowered = 0;
+    if (lowered && flip) odd ^= 1;
+    if (lowered && odd && !g_force_present) skip = 1;
+    // fast loading: frames run faster than the screen; show at most about 60 per second
+    g_gpu_novsync = kernel_fast_loading();
+    static DWORD fast_shown;
+    if (g_gpu_novsync) {
+        if (GetTickCount() - fast_shown < 15) skip = 1;
+        else fast_shown = GetTickCount();
+    }
+    static uint32_t total_flips, flips_t0;
+    total_flips += flip;
+    if (flip && !skip) fps_frames++;
     if (now - fps_t0 >= 1000000) {
-        g_fps_shown = fps_frames;
+        static uint64_t idle_t0;
+        uint64_t span = now - fps_t0, idle = g_idle_us - idle_t0;
+        uint32_t flips = total_flips - flips_t0;
+        idle_t0 = g_idle_us; flips_t0 = total_flips;
+        if (g_debug) log_msg("load: %u flips, idle %u%%, lowered %d", flips, (unsigned)(idle * 100 / span), lowered);
+        if (g_cfg.lower && !lowered && flips && flips < 28 && idle * 20 < span * 7 && !g_gpu_novsync) {
+            lowered = 1; lowered_at = now;
+            if (g_debug) log_msg("behind: %u pictures, idle %llu us - showing fewer", flips, (unsigned long long)idle);
+        } else if (lowered && now - lowered_at > 5000000) lowered = 0;
+        g_fps_shown = (int)(fps_frames * 1000000.0 / (now - fps_t0) + 0.5);
+        static int shown0;
+        g_fps_out = (int)((g_fg_shown - shown0) * 1000000.0 / (now - fps_t0) + 0.5);
+        shown0 = g_fg_shown;
+        DEVMODEA dm = { 0 };
+        MONITORINFOEXA mi;
+        mi.cbSize = sizeof(mi);
+        dm.dmSize = sizeof(dm);
+        if (GetMonitorInfoA(MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTOPRIMARY), (MONITORINFO *)&mi) &&
+            EnumDisplaySettingsA(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1) g_fg_hz = dm.dmDisplayFrequency;
         if (g_debug) log_msg("fps %d (internal %dx)", fps_frames, g_res);
         update_title();
         fps_t0 = now;
         fps_frames = 0;
+    }
+    if (skip) {
+        if (g_gpu && flip) gpu_skip_present();
+        return;
     }
     g_disp_fb = fb; g_disp_stride = (uint32_t)stride; g_disp_fmt = (uint32_t)fmt;
     if (g_gpu) {
@@ -701,7 +802,7 @@ void platform_present(uint32_t fb, int stride, int fmt) {
             static uint32_t *obits;
             static HDC odc;
             static HBITMAP obm;
-            const int ow = 360, oh = 34;
+            const int ow = 620, oh = 34;
             if (!odc) {
                 BITMAPINFO bi = { 0 };
                 bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
@@ -732,7 +833,14 @@ void platform_present(uint32_t fb, int stride, int fmt) {
             wcscpy(ovl_text, s);
             ovl_on = 1;
         } else if (!s[0] && ovl_on) { gpu_set_overlay(NULL, 0, 0); ovl_on = 0; ovl_text[0] = 0; }
-        if (g_force_present || memcmp(k, gl_key, sizeof(k)) || g_stat_flushes != gl_flushes || (g_present_count & 3) == 0) {
+        {
+            RECT rc, p;
+            GetClientRect(g_hwnd, &rc);
+            picture_rect(rc.right, rc.bottom, &p);
+            banner_update(&p);
+        }
+        if (flip) g_fg_flip = 1;
+        if (g_force_present || g_fg_pending || memcmp(k, gl_key, sizeof(k)) || g_stat_flushes != gl_flushes || (g_present_count & 3) == 0) {
             RECT rc, p;
             GetClientRect(g_hwnd, &rc);
             picture_rect(rc.right, rc.bottom, &p);
@@ -742,7 +850,7 @@ void platform_present(uint32_t fb, int stride, int fmt) {
             gl_flushes = g_stat_flushes;
             g_force_present = 0;
         }
-        if (g_shot_every && g_present_count % g_shot_every == 0) {
+        if (g_shot_every && g_present_count >= g_shot_from && g_present_count % g_shot_every == 0) {
             ensure_pixels();
             int n2 = gpu_read_display(fb, stride, fmt, g_pixels);
             if (n2) { g_pw = 480 * n2; g_ph = 272 * n2; }
@@ -771,12 +879,21 @@ void platform_present(uint32_t fb, int stride, int fmt) {
         last_flushes = g_stat_flushes;
         InvalidateRect(g_hwnd, NULL, FALSE);
     }
-    if (g_shot_every && g_present_count % g_shot_every == 0) {
+    if (g_shot_every && g_present_count >= g_shot_from && g_present_count % g_shot_every == 0) {
         char path[MAX_PATH];
         snprintf(path, sizeof(path), "%s\\shots\\frame_%05d.bmp", io_root(), g_present_count);
         write_bmp(path);
         if (g_present_count == g_shot_every) log_msg("screenshot %s (fb %08X stride %d fmt %d)", path, fb, stride, fmt);
     }
+}
+
+// between two game pictures: show the next generated picture when it is due
+void platform_fg_tick(void) {
+    if (!g_gpu || g_menu_open || !g_disp_fb || !fg_due()) return;
+    RECT rc, p;
+    GetClientRect(g_hwnd, &rc);
+    picture_rect(rc.right, rc.bottom, &p);
+    gpu_present(g_disp_fb, (int)g_disp_stride, (int)g_disp_fmt, p.left, p.top, p.right - p.left, p.bottom - p.top, g_cfg.filter);
 }
 
 static int key(int vk) { return vk && (GetAsyncKeyState(vk) & 0x8000) != 0 && GetForegroundWindow() == g_hwnd; }
@@ -894,19 +1011,14 @@ static uint32_t buttons_p1(void) {
         uint64_t t = kernel_time_us() / 100000;  // 0.1 s ticks: tap every 2 s, alternating START and CROSS
         if (t % 20 == 0) b |= ((t / 20) & 1) ? 0x8 : 0x4000;
     }
-    uint32_t user = 0;
-    for (int i = 0; i < PB_COUNT; i++)
-            if (key(g_cfg.keys[i][0]) || key(g_cfg.keys[i][1])) user |= g_btn_mask[i];
+    uint32_t user = player_buttons(0);
     PadState ps;
-    if (pad_read(0, &ps)) {
-        user |= ps.buttons;
-        // Select + Start together opens the menu (player 1)
-        if ((ps.buttons & 0x9) == 0x9) { menu_open(); return 0; }
-    }
+    // Select + Start together opens the menu (player 1)
+    if (player_pad(0, &ps) && (ps.raw & 0x9) == 0x9) { menu_open(); return 0; }
     // versus in free play: between matches controller 2 can work the menus too (pick the opponent)
     if (versus_menu_pad2()) {
         b |= script_events(g_script2, g_nscript2);
-        if (pad_read(1, &ps)) user |= ps.buttons;
+        user |= player_buttons(1);
     }
     uint32_t inj;
     if (versus_inject(&inj)) return inj;  // the recomp leaves the first confirmation screen (versus.c)
@@ -918,25 +1030,19 @@ static uint32_t buttons_p1(void) {
 }
 
 void platform_analog(uint8_t *x, uint8_t *y) {
-    *x = 128; *y = 128;
-    PadState ps;
-    if (pad_read(0, &ps)) { *x = ps.lx; *y = ps.ly; }
+    player_analog(0, x, y);
 }
 
-// versus on one instance: controller 2 (no keyboard; the menu is not opened from it). The game reads
+// versus on one instance: the second player's device (the menu is not opened from it). The game reads
 // a player's controls as seen from their own end of the court; player 2 plays at the far end of
 // player 1's picture, so directions are mirrored to match the screen.
 uint32_t platform_buttons_p2(void) {
     uint32_t b = script_events(g_script2, g_nscript2);
-    PadState ps;
-    if (pad_read(1, &ps)) b |= ps.buttons;
+    b |= player_buttons(1);
     if (g_menu_open) return 0;
     return versus_mirror() ? mirror_buttons(b) : b;
 }
 void platform_analog_p2(uint8_t *x, uint8_t *y) {
-    *x = 128; *y = 128;
-    PadState ps;
-    if (!pad_read(1, &ps)) return;
-    *x = ps.lx; *y = ps.ly;
-    if (versus_mirror()) { *x = (uint8_t)(255 - ps.lx); *y = (uint8_t)(255 - ps.ly); }
+    player_analog(1, x, y);
+    if (versus_mirror()) { *x = (uint8_t)(255 - *x); *y = (uint8_t)(255 - *y); }
 }

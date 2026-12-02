@@ -60,6 +60,12 @@ uint32_t kernel_create_main_thread(uint32_t entry, uint32_t argsize, uint32_t ar
 uint64_t kernel_time_us(void);
 void kernel_add_pause(uint64_t us);  // settings menu: stop the guest clock for this long
 extern volatile int g_paused;
+void kernel_note_disc_read(void);    // fast loading: the game reads from the disc
+int kernel_fast_loading(void);       // the guest clock is running ahead right now
+extern uint64_t g_idle_us;           // host time without any runnable guest thread
+extern volatile uint32_t g_loud_tick;   // GetTickCount of the last audible sound (audio.c)
+extern uint64_t g_movie_us;          // guest time of the last movie activity (psmf.c)
+int font_is_text_texture(uint32_t addr, uint32_t bufw, int w, int h);  // the game's glyph picture (font.c)
 void kernel_wait_vblank(Ctx *c, int cb);
 void kernel_delay(Ctx *c, uint32_t usec, int cb);
 void kernel_yield_to_scheduler(void);
