@@ -1,0 +1,24 @@
+# Everything derived from the game must never be published.
+# game/: your disc image and the decrypted program
+/game/
+# generated/: C code translated from the game program, image.bin
+/generated/
+# bin/: the built program, data (image.bin, disc.iso), saves, logs, screenshots
+/bin/
+# build/: compiler output (contains the compiled game code)
+/build/
+# analysis/: dumps and notes from the game
+/analysis/
+/tools/filelist.txt
+
+# release output (attach to a GitHub release instead)
+/dist/
+
+# third-party downloads (see README: Building from source)
+/download/
+/tools/ffmpeg/
+
+# misc
+__pycache__/
+*.log
+*.pyc

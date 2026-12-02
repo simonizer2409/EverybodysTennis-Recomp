@@ -1,0 +1,10 @@
+# seconds  buttons  hold_ms
+20 START
+24 START
+28 START
+34 CROSS
+40 CROSS
+46 CROSS
+52 CROSS
+58 CROSS
+64 CROSS

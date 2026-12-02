@@ -1,0 +1,198 @@
+// sceAudio: PSP output channels mixed into one 44.1 kHz stereo stream played with waveOut.
+// Blocking output calls wait (cooperatively) until the real device has consumed enough audio,
+// so the device clock paces the game's audio threads.
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <windows.h>
+#include <mmsystem.h>
+#include "hle.h"
+#include "log.h"
+#include "settings.h"
+
+#define NCH 9                 // 8 normal channels + the Output2 (SRC) channel
+#define RING 32768            // stereo frames per channel ring
+#define DEV_BUFS 4
+#define DEV_FRAMES 512
+
+typedef struct {
+    int reserved;
+    uint32_t samples;
+    int mono;
+    int16_t ring[RING * 2];
+    volatile LONG64 wr, rd;   // frame counters
+} ACh;
+
+static ACh g_ch[NCH];
+static HWAVEOUT g_wo;
+static HANDLE g_evt;
+static int16_t g_devbuf[DEV_BUFS][DEV_FRAMES * 2];
+static WAVEHDR g_hdr[DEV_BUFS];
+
+static LONG64 fill(ACh *c) { return c->wr - c->rd; }
+
+static void mix_into(int16_t *out, int frames) {
+    int32_t acc[DEV_FRAMES * 2];
+    memset(acc, 0, sizeof(int32_t) * frames * 2);
+    for (int i = 0; i < NCH; i++) {
+        ACh *c = &g_ch[i];
+        LONG64 avail = fill(c);
+        int n = avail < frames ? (int)avail : frames;
+        LONG64 rd = c->rd;
+        for (int k = 0; k < n; k++) {
+            int idx = (int)((rd + k) % RING);
+            acc[k * 2] += c->ring[idx * 2];
+            acc[k * 2 + 1] += c->ring[idx * 2 + 1];
+        }
+        InterlockedExchange64(&c->rd, rd + n);
+    }
+    // soft knee above 24000 instead of hard clipping when music and effects add up
+    const int knee = 24000, room = 32767 - 24000;
+    for (int k = 0; k < frames * 2; k++) {
+        int32_t v = acc[k] * g_cfg.vol_master / 100;
+        int32_t a = v < 0 ? -v : v;
+        if (a > knee) {
+            int32_t over = a - knee;
+            a = knee + (int32_t)((int64_t)over * room / (over + room));
+            v = v < 0 ? -a : a;
+        }
+        out[k] = (int16_t)v;
+    }
+}
+
+// --record-audio: also write the final mix to bin\audio_capture.raw (s16 stereo 44.1 kHz) for checks
+int g_record_audio;
+static FILE *g_rec;
+static void record(const int16_t *s, int frames) {
+    if (!g_record_audio) return;
+    if (!g_rec) {
+        char path[MAX_PATH];
+        snprintf(path, sizeof(path), "%s\\audio_capture.raw", io_root());
+        g_rec = fopen(path, "wb");
+        if (!g_rec) { g_record_audio = 0; return; }
+    }
+    fwrite(s, 4, frames, g_rec);
+    fflush(g_rec);
+}
+
+static DWORD WINAPI audio_thread(LPVOID p) {
+    (void)p;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    for (int i = 0; i < DEV_BUFS; i++) {
+        mix_into(g_devbuf[i], DEV_FRAMES);
+        waveOutWrite(g_wo, &g_hdr[i], sizeof(WAVEHDR));
+    }
+    for (;;) {
+        WaitForSingleObject(g_evt, 50);
+        for (int i = 0; i < DEV_BUFS; i++) {
+            if (g_hdr[i].dwFlags & WHDR_DONE) {
+                mix_into(g_devbuf[i], DEV_FRAMES);
+                record(g_devbuf[i], DEV_FRAMES);
+                g_hdr[i].dwFlags &= ~WHDR_DONE;
+                waveOutWrite(g_wo, &g_hdr[i], sizeof(WAVEHDR));
+            }
+        }
+    }
+    return 0;
+}
+
+void audio_init(void) {
+    WAVEFORMATEX wf = { 0 };
+    wf.wFormatTag = WAVE_FORMAT_PCM;
+    wf.nChannels = 2;
+    wf.nSamplesPerSec = 44100;
+    wf.wBitsPerSample = 16;
+    wf.nBlockAlign = 4;
+    wf.nAvgBytesPerSec = 44100 * 4;
+    g_evt = CreateEventA(NULL, FALSE, FALSE, NULL);
+    if (waveOutOpen(&g_wo, WAVE_MAPPER, &wf, (DWORD_PTR)g_evt, 0, CALLBACK_EVENT) != MMSYSERR_NOERROR) {
+        log_msg("audio: waveOutOpen failed, running silent");
+        g_wo = NULL;
+        return;
+    }
+    for (int i = 0; i < DEV_BUFS; i++) {
+        g_hdr[i].lpData = (LPSTR)g_devbuf[i];
+        g_hdr[i].dwBufferLength = sizeof(g_devbuf[i]);
+        waveOutPrepareHeader(g_wo, &g_hdr[i], sizeof(WAVEHDR));
+    }
+    CreateThread(NULL, 0, audio_thread, NULL, 0, NULL);
+}
+
+// queue `n` frames from guest memory into channel `ch` with volumes 0..0x8000
+static void push(ACh *c, uint32_t src, uint32_t n, int lvol, int rvol) {
+    LONG64 wr = c->wr;
+    for (uint32_t k = 0; k < n; k++) {
+        int l, r;
+        if (c->mono) { l = r = (int16_t)RD16(src + k * 2); }
+        else { l = (int16_t)RD16(src + k * 4); r = (int16_t)RD16(src + k * 4 + 2); }
+        int idx = (int)((wr + k) % RING);
+        c->ring[idx * 2] = (int16_t)(l * lvol / 0x8000);
+        c->ring[idx * 2 + 1] = (int16_t)(r * rvol / 0x8000);
+    }
+    InterlockedExchange64(&c->wr, wr + n);
+}
+
+typedef struct { ACh *c; LONG64 limit; } FillArg;
+static int pred_room(void *a) { FillArg *f = (FillArg *)a; return fill(f->c) <= f->limit; }
+
+static void output_blocking(Ctx *c, ACh *ch, uint32_t buf, int lvol, int rvol) {
+    static int logged[NCH];
+    int ci = (int)(ch - g_ch);
+    if (logged[ci]++ == 200) {
+        int peak = 0;
+        for (uint32_t k = 0; k < ch->samples * (ch->mono ? 1 : 2); k++) { int s = abs((int16_t)RD16(buf + k * 2)); if (s > peak) peak = s; }
+        log_msg("audio ch %d: %u samples %s vol %X/%X, buffer peak %d", ci, ch->samples, ch->mono ? "mono" : "stereo", lvol, rvol, peak);
+    }
+    // without a device we still pace by time
+    if (!g_wo) { kernel_delay(c, ch->samples * 1000000u / 44100u, 0); RET(ch->samples); return; }
+    FillArg fa = { ch, (LONG64)ch->samples };  // at most one more buffer queued, like the hardware
+    if (fill(ch) > fa.limit) kernel_block_until(c, pred_room, &fa, 0, NULL);
+    if (buf) push(ch, buf, ch->samples, lvol, rvol);
+    RET(ch->samples);
+}
+
+static void sceAudioChReserve(Ctx *c) {
+    int ch = (int)A0;
+    if (ch < 0) { for (ch = 0; ch < 8 && g_ch[ch].reserved; ch++); }
+    if (ch >= 8 || g_ch[ch].reserved) { RET(0x80260002); return; }
+    g_ch[ch].reserved = 1;
+    g_ch[ch].samples = A1;
+    g_ch[ch].mono = A2 == 0x10;
+    RET(ch);
+}
+static void sceAudioChRelease(Ctx *c) { if (A0 < 8) g_ch[A0].reserved = 0; RET(0); }
+static void sceAudioOutputPannedBlocking(Ctx *c) {
+    if (A0 >= 8 || !g_ch[A0].reserved) { RET(0x80260003); return; }
+    output_blocking(c, &g_ch[A0], A3, (int)A1, (int)A2);
+}
+static void sceAudioOutputBlocking(Ctx *c) {
+    if (A0 >= 8 || !g_ch[A0].reserved) { RET(0x80260003); return; }
+    output_blocking(c, &g_ch[A0], A2, (int)A1, (int)A1);
+}
+static void sceAudioChangeChannelConfig(Ctx *c) { if (A0 < 8) g_ch[A0].mono = A1 == 0x10; RET(0); }
+static void sceAudioChangeChannelVolume(Ctx *c) { RET(0); }
+static void sceAudioSetChannelDataLen(Ctx *c) { if (A0 < 8) g_ch[A0].samples = A1; RET(0); }
+static void sceAudioGetChannelRestLength(Ctx *c) { RET(A0 < NCH ? (uint32_t)fill(&g_ch[A0]) : 0); }
+static void sceAudioOutput2Reserve(Ctx *c) { g_ch[8].reserved = 1; g_ch[8].samples = A0; g_ch[8].mono = 0; RET(0); }
+static void sceAudioOutput2Release(Ctx *c) { g_ch[8].reserved = 0; RET(0); }
+static void sceAudioOutput2OutputBlocking(Ctx *c) { output_blocking(c, &g_ch[8], A1, (int)A0, (int)A0); }
+static void sceAudioOutput2ChangeLength(Ctx *c) { g_ch[8].samples = A0; RET(0); }
+static void sceAudioOutput2GetRestSample(Ctx *c) { RET((uint32_t)fill(&g_ch[8])); }
+
+void sas_register(void);
+void atrac_register(void);
+
+void audio_register(void) {
+    static const HleReg regs[] = {
+        { 0x5EC81C55, sceAudioChReserve }, { 0x6FC46853, sceAudioChRelease },
+        { 0x13F592BC, sceAudioOutputPannedBlocking }, { 0x136CAF51, sceAudioOutputBlocking },
+        { 0x95FD0C2D, sceAudioChangeChannelConfig }, { 0xB7E1D8E7, sceAudioChangeChannelVolume },
+        { 0xCB2E439E, sceAudioSetChannelDataLen }, { 0xB011922F, sceAudioGetChannelRestLength },
+        { 0x01562BA3, sceAudioOutput2Reserve }, { 0x43196845, sceAudioOutput2Release },
+        { 0x2D53F36E, sceAudioOutput2OutputBlocking }, { 0x63F2889C, sceAudioOutput2ChangeLength },
+        { 0x647CEF33, sceAudioOutput2GetRestSample },
+    };
+    hle_register(regs, sizeof(regs) / sizeof(regs[0]));
+    sas_register();
+    atrac_register();
+}
