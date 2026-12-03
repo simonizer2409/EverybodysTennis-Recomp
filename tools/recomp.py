@@ -23,6 +23,8 @@ HOOKS = {
     # camera projection: f1 = vertical frustum scale (s0+0x214), just loaded, before the top/bottom
     # extents are computed; the picture format setting widens the view vertically (like the
     # "Seitenverhaeltnis 3:2 (Vert+)" CWCheat at 0x0885FF18)
+    # 0x0886BEFC: the same for the horizontal extents: wide formats (19.5:9) show more at the sides ("Hor+")
+    0x0886BEFC: "hook_aspect_x(c);",
     0x0886BF1C: "hook_aspect(c);",
 }
 CHUNK = 160  # functions per output file

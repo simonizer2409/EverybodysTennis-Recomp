@@ -76,6 +76,9 @@ void log_msg(const char *fmt, ...) {
     LeaveCriticalSection(&g_logcs);
 }
 
+#ifdef __ANDROID__
+void platform_fatal(const char *text);
+#endif
 void fatal(const char *fmt, ...) {
     char buf[2048];
     va_list ap;
@@ -83,7 +86,11 @@ void fatal(const char *fmt, ...) {
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
     log_msg("FATAL: %s", buf);
+#ifdef __ANDROID__
+    platform_fatal(buf);
+#else
     MessageBoxA(NULL, buf, "Everybody's Tennis Recomp", MB_ICONERROR);
+#endif
     ExitProcess(1);
 }
 
@@ -177,6 +184,7 @@ static void load_image(void) {
     if (n != g_mod_size) fatal("image.bin has wrong size (%u, expected %u)", (unsigned)n, g_mod_size);
 }
 
+#ifndef __ANDROID__
 static LONG WINAPI crash_handler(EXCEPTION_POINTERS *ep) {
     EXCEPTION_RECORD *er = ep->ExceptionRecord;
     if (er->ExceptionCode == EXCEPTION_ACCESS_VIOLATION || er->ExceptionCode == EXCEPTION_INT_DIVIDE_BY_ZERO ||
@@ -191,12 +199,39 @@ static LONG WINAPI crash_handler(EXCEPTION_POINTERS *ep) {
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
+#endif
+
+#ifdef __ANDROID__
+#include <dlfcn.h>
+#include <sys/mman.h>
+const HleImport *g_imports;
+int g_num_imports;
+const FuncEntry *g_functable;
+int g_functable_count;
+uint32_t g_mod_base, g_mod_size, g_mod_entry, g_mod_gp, g_mod_text_start, g_mod_text_end;
+// the translated game (a library built from the user's disc)
+static void load_game(const char *path) {
+    void *h = dlopen(path, RTLD_NOW);
+    if (!h) fatal("cannot load the game: %s", dlerror());
+#define SYM(v, n) do { void *p = dlsym(h, n); if (!p) fatal("game library: %s missing", n); memcpy(&v, p, sizeof(v)); } while (0)
+    g_imports = dlsym(h, "game_imports");
+    g_functable = dlsym(h, "game_functable");
+    SYM(g_num_imports, "game_num_imports"); SYM(g_functable_count, "game_functable_count");
+    SYM(g_mod_base, "game_mod_base"); SYM(g_mod_size, "game_mod_size"); SYM(g_mod_entry, "game_mod_entry");
+    SYM(g_mod_gp, "game_mod_gp"); SYM(g_mod_text_start, "game_mod_text_start"); SYM(g_mod_text_end, "game_mod_text_end");
+#undef SYM
+    if (!g_imports || !g_functable) fatal("game library: tables missing");
+}
+int tennis_main(int argc, char **argv) {
+    InitializeCriticalSection(&g_logcs);
+#else
 int main(int argc, char **argv) {
     InitializeCriticalSection(&g_logcs);
     AddVectoredExceptionHandler(1, crash_handler);
     GetModuleFileNameA(NULL, g_root, sizeof(g_root));
     char *slash = strrchr(g_root, '\\');
     if (slash) *slash = 0;
+#endif
     for (int i = 1; i < argc; i++) {
         extern int g_shot_every, g_autopress;
         extern int g_record_audio, g_shot_from;
@@ -233,7 +268,15 @@ int main(int argc, char **argv) {
 
     // the whole masked 512 MB window is backed so stray guest pointers cannot fault the host
     // (pages are only materialised when touched)
+#ifdef __ANDROID__
+    const char *game = "libgame.so";
+    for (int i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], "--game")) game = argv[i + 1];
+    load_game(game);
+    g_mem = mmap(NULL, 0x20000000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (g_mem == MAP_FAILED) g_mem = NULL;
+#else
     g_mem = VirtualAlloc(NULL, 0x20000000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#endif
     if (!g_mem) fatal("cannot allocate guest memory");
     load_image();
     mem_init();

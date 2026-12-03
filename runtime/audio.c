@@ -24,10 +24,16 @@ typedef struct {
 } ACh;
 
 static ACh g_ch[NCH];
+#ifdef __ANDROID__
+#include <aaudio/AAudio.h>
+static AAudioStream *g_wo;
+static int16_t g_devbuf[1][DEV_FRAMES * 2];
+#else
 static HWAVEOUT g_wo;
 static HANDLE g_evt;
 static int16_t g_devbuf[DEV_BUFS][DEV_FRAMES * 2];
 static WAVEHDR g_hdr[DEV_BUFS];
+#endif
 
 volatile uint32_t g_loud_tick;  // last time something audible was queued
 
@@ -77,6 +83,48 @@ static void record(const int16_t *s, int frames) {
     fflush(g_rec);
 }
 
+#ifdef __ANDROID__
+extern volatile int g_audio_hold;  // platform_android.c: the app is in the background
+// the device reports when it was disconnected (headphones); the writing thread opens it again
+static AAudioStream *open_stream(void) {
+    AAudioStreamBuilder *b = NULL;
+    AAudioStream *st = NULL;
+    if (AAudio_createStreamBuilder(&b) != AAUDIO_OK) return NULL;
+    AAudioStreamBuilder_setSampleRate(b, 44100);
+    AAudioStreamBuilder_setChannelCount(b, 2);
+    AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_I16);
+    AAudioStreamBuilder_setPerformanceMode(b, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+    AAudioStreamBuilder_setUsage(b, AAUDIO_USAGE_GAME);
+    if (AAudioStreamBuilder_openStream(b, &st) != AAUDIO_OK) st = NULL;
+    AAudioStreamBuilder_delete(b);
+    if (st) {
+        AAudioStream_setBufferSizeInFrames(st, DEV_FRAMES * 4);
+        if (AAudioStream_requestStart(st) != AAUDIO_OK) { AAudioStream_close(st); st = NULL; }
+    }
+    return st;
+}
+static DWORD WINAPI audio_thread(LPVOID p) {
+    (void)p;
+    for (;;) {
+        if (g_audio_hold) { Sleep(20); continue; }
+        mix_into(g_devbuf[0], DEV_FRAMES);
+        record(g_devbuf[0], DEV_FRAMES);
+        if (AAudioStream_write(g_wo, g_devbuf[0], DEV_FRAMES, 200000000) < 0) {
+            AAudioStream_close(g_wo);
+            AAudioStream *n;
+            while (!(n = open_stream())) Sleep(200);
+            g_wo = n;
+            log_msg("audio: device opened again");
+        }
+    }
+    return 0;
+}
+void audio_init(void) {
+    g_wo = open_stream();
+    if (!g_wo) { log_msg("audio: no device, running silent"); return; }
+    CreateThread(NULL, 0, audio_thread, NULL, 0, NULL);
+}
+#else
 static DWORD WINAPI audio_thread(LPVOID p) {
     (void)p;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
@@ -119,6 +167,7 @@ void audio_init(void) {
     }
     CreateThread(NULL, 0, audio_thread, NULL, 0, NULL);
 }
+#endif
 
 // queue `n` frames from guest memory into channel `ch` with volumes 0..0x8000
 static void push(ACh *c, uint32_t src, uint32_t n, int lvol, int rvol) {

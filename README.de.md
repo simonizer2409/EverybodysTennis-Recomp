@@ -3,7 +3,7 @@
 [English](README.md) · **Deutsch**
 
 Eine statische Rekompilierung des PSP-Spiels *Everybody's Tennis* (europäische Fassung, UCES01420) für
-Windows. Der MIPS-Code des Spiels wird vorab in C übersetzt und zu einem eigenständigen Windows-Programm
+Windows und Android. Der MIPS-Code des Spiels wird vorab in C übersetzt und zu einem eigenständigen Windows-Programm
 kompiliert. Es läuft kein Emulator.
 
 > **Es sind keine Spieldaten enthalten.** Du brauchst dein eigenes Spiel. Das Setup nimmt ein Abbild
@@ -15,7 +15,7 @@ kompiliert. Es läuft kein Emulator.
 
 - Story-Modus, Freies Spiel, Menüs, Musik, Sprachausgabe, Videos und Speichern funktionieren
 - **Interne Auflösung bis 8x** (3840×2176, 4K) mit dem Direct3D-11-Renderer, Software-Renderer als Ausweichlösung
-- **Bildformate** 16:9 (Original), 16:10, 3:2 und 4:3: Die 3D-Kamera zeigt oben und unten mehr Bild statt
+- **Bildformate** 16:9 (Original), 16:10, 3:2, 4:3 und 19,5:9: Die 3D-Kamera zeigt oben und unten mehr Bild statt
   schwarzer Balken („Vert+“, wie der 3:2-CWCheat)
 - **Zu zweit an einem PC** im Freien Spiel: Spieler 2 übernimmt den Computergegner oder spielt im Doppel
   an deiner Seite gegen zwei Computergegner
@@ -41,7 +41,7 @@ kompiliert. Es läuft kein Emulator.
 1. `EverybodysTennisRecomp-Setup-<Version>.exe` von der Seite [Releases](../../releases) herunterladen.
 2. Starten. Windows SmartScreen warnt eventuell, weil das Setup nicht signiert ist: **Weitere Informationen
    → Trotzdem ausführen**.
-3. Sprache wählen, dein Spielabbild und den Installationsordner auswählen. Das Setup prüft das Abbild
+3. Sprache wählen, **Windows**, **Android** oder beides ankreuzen, dann dein Spielabbild und den Installationsordner auswählen. Das Setup prüft das Abbild
    (Disc-Kennung und Prüfsumme des entschlüsselten Programms), bevor es etwas installiert.
 4. **Installieren** klicken. Das Setup entschlüsselt das Spielprogramm, übersetzt es nach C und kompiliert
    es mit dem mitgelieferten Compiler. Das dauert je nach PC zwei bis zehn Minuten.
@@ -53,13 +53,32 @@ bleiben erhalten.
 Ohne Fenster (z. B. für Skripte):
 
 ```powershell
-EverybodysTennisRecomp-Setup-0.2.exe /S /iso="D:\Spiele\Everybodys Tennis.iso" /lang=de
+EverybodysTennisRecomp-Setup-0.3.exe /S /iso="D:\Spiele\Everybodys Tennis.iso" /lang=de
 ```
 
-Weitere Schalter: `/dir=<Ordner>`, `/nodesktop`, `/nostartmenu`, `/importsave` (PPSSPP-Spielstand übernehmen).
+Weitere Schalter: `/target=windows|android|both`, `/apkdir=<Ordner>` (Android-App), `/dir=<Ordner>`, `/nodesktop`, `/nostartmenu`, `/importsave` (PPSSPP-Spielstand übernehmen).
 
 **Deinstallieren:** *Einstellungen → Apps → Installierte Apps → Everybody's Tennis Recomp* oder
 `Uninstall.exe` im Installationsordner. Du wirst gefragt, ob die Spielstände bleiben sollen.
+
+## Android
+
+Es gibt auch eine Android-App (Android 10 oder neuer, 64 Bit, Grafik mit Vulkan). Sie wird **auf deinem PC aus
+deinem eigenen Spielabbild** erstellt:
+
+1. Das Setup starten (dieselbe Datei wie für Windows) und **Android** auswählen. Windows und Android zusammen geht auch.
+2. Spielabbild und Ordner auswählen und **Installieren** klicken. Das dauert meist nur wenige Minuten.
+3. `EverybodysTennis.apk` und dein Spielabbild (`.iso`) auf das Handy kopieren.
+4. Die APK auf dem Handy antippen und die Installation erlauben. In der App das Spielabbild auswählen.
+
+Alle Einstellungen stehen im Startbildschirm der App: Auflösung, Bildformat (auch **19,5:9** für Handys), Filter, Ton,
+Controller, Touch-Tasten. Dort lassen sich auch **Spielstände importieren und exportieren** (ZIP oder Ordner; von PSP,
+PPSSPP oder der Windows-Fassung).
+
+> Die fertige APK enthält Teile deines Spiels. **Bitte nicht weitergeben oder hochladen.**
+
+Dein Signaturschlüssel liegt in `%LOCALAPPDATA%\EverybodysTennisRecomp\android-key.txt`. Mit demselben Schlüssel
+lassen sich neue Versionen einfach darüber installieren. Ohne Fenster: `/S /target=android /iso=<Abbild> /apkdir=<Ordner>`.
 
 ## Steuerung
 
@@ -83,10 +102,10 @@ mit einer kurzen Erklärung. Bedienbar mit Tastatur, Maus und Controller.
 | Eintrag | |
 |---|---|
 | Spieler 2 im Freien Spiel | Aus, Als Gegner, Doppel: als Partner |
-| Renderer | Grafikkarte (Direct3D 11) oder Software (nach Neustart) |
+| Renderer | Grafikkarte (Direct3D 11 oder Vulkan) oder Software (nach Neustart) |
 | Interne Auflösung | 1x (480×272) bis 8x (3840×2176); mit dem Software-Renderer bis 4x |
 | Bildfilter, Skalierung | Scharf oder weich; seitenrichtig, ganzzahlig oder gestreckt |
-| Bildformat | 16:9, 16:10, 3:2, 4:3 |
+| Bildformat | 16:9, 16:10, 3:2, 4:3, 19,5:9 |
 | Kantenglättung (MSAA, FXAA), Anisotrope Filterung | Glattere Kanten; schärfere schräg gesehene Flächen (nur mit Grafikkarte) |
 | Steuerung (Reiter) | Spieler 1 oder 2 wählen: Gerät (automatisch, Tastatur, ein bestimmter Controller), Tasten und Controller-Knöpfe je Spieler |
 | Zwischenbilder | Berechnet Bilder dazwischen (2x, 4x oder 8x), Ziel 60, 120, 240 Bilder pro Sekunde oder ohne Grenze. Braucht deine eigene `Lossless.dll` (Programm Lossless Scaling), sie ist nicht enthalten |

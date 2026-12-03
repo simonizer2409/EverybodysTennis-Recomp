@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="no_iso">Das Spielabbild wurde nicht gefunden. Wähle es im Launcher neu aus.</string>
+    <string name="resume">Weiterspielen</string>
+    <string name="to_launcher">Zurück zum Launcher</string>
+    <string name="enter_text">Text eingeben</string>
+    <string name="player">Spieler %1$d</string>
+</resources>

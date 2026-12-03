@@ -285,9 +285,9 @@ static void draw_preview(int it, float x, float y, float w, float y1) {
     case MI_ASPECT: case MI_SCALING: {
         if (!has) return;
         const wchar_t *sc[3] = { TR(L"Seitenrichtig", L"Keep aspect"), TR(L"Ganzzahlig", L"Integer steps"), TR(L"Gestreckt", L"Stretched") };
-        static const wchar_t *as[4] = { L"16:9", L"16:10", L"3:2", L"4:3" };
-        static const float ar[4] = { 480.f / 272, 1.6f, 1.5f, 4.f / 3 };
-        int cnt = it == MI_ASPECT ? 4 : 3, cur = it == MI_ASPECT ? g_cfg.aspect : g_cfg.scaling;
+        static const wchar_t *as[5] = { L"16:9", L"16:10", L"3:2", L"4:3", L"19.5:9" };
+        static const float ar[5] = { 480.f / 272, 1.6f, 1.5f, 4.f / 3, 19.5f / 9 };
+        int cnt = it == MI_ASPECT ? 5 : 3, cur = it == MI_ASPECT ? g_cfg.aspect : g_cfg.scaling;
         // tiles in the shape of the screen (format) or of the window (scaling)
         float shape = it == MI_ASPECT ? (float)GetSystemMetrics(SM_CXSCREEN) / GetSystemMetrics(SM_CYSCREEN) : war;
         float hh = tw / shape;
@@ -295,12 +295,12 @@ static void draw_preview(int it, float x, float y, float w, float y1) {
         float ww = hh * shape;
         pv_head(it == MI_ASPECT ? TR(L"Auf deinem Bildschirm (Vollbild)", L"On your screen (fullscreen)") : TR(L"In deinem Fenster", L"In your window"), x, y, w);
         y += lh + 2 * u;
-        hh = pv_fit(hh, 2, y, y1);
+        hh = pv_fit(hh, (cnt + 1) / 2, y, y1);
         ww = hh * shape;
         if (hh < 9) return;
         for (int i = 0; i < cnt; i++) {
             float tx = x + (i & 1) * ((tw > ww ? ww + gap : tw + gap) < 84 * u ? 84 * u : ww + gap), ty = y + (i / 2) * (hh + lh + 6 * u);
-            pv_screen(tx, ty, ww, hh, it == MI_ASPECT ? ar[i] : ar[g_cfg.aspect & 3], it == MI_ASPECT ? 0 : i);
+            pv_screen(tx, ty, ww, hh, it == MI_ASPECT ? ar[i] : ar[g_cfg.aspect], it == MI_ASPECT ? 0 : i);
             pv_frame(tx, ty, ww, hh, i == cur);
             pv_label(it == MI_ASPECT ? as[i] : sc[i], i == cur, tx, ty + hh + 3 * u, tw);
         }

@@ -27,6 +27,9 @@ static void render_start_workers(void);
 // Direct3D 11 backend (render_gpu.inc, included at the end of this file)
 extern int g_gpu;
 static void gpu_flush(void);
+static void vk_flush(void);
+static int vk_block_transfer(uint32_t src, uint32_t dst, uint32_t sw, uint32_t dw, uint32_t sx, uint32_t sy,
+                             uint32_t dx, uint32_t dy, uint32_t w, uint32_t h, uint32_t bpp);
 static int gpu_block_transfer(uint32_t src, uint32_t dst, uint32_t sw, uint32_t dw, uint32_t sx, uint32_t sy,
                               uint32_t dx, uint32_t dy, uint32_t w, uint32_t h, uint32_t bpp);
 static int g_gpu_res_req;
@@ -1025,7 +1028,8 @@ static void render_flush_queue(void) {
         g_stat_flushes++;
         g_stat_cmds += (uint64_t)g_ncmds;
         uint64_t t0 = kernel_time_us();
-        if (g_gpu) gpu_flush();
+        if (g_gpu == 2) vk_flush();
+        else if (g_gpu) gpu_flush();
         else {
             int rows = g_queue_ymax / g_res + 1;  // PSP rows
             for (int i = 0; i < g_ntg; i++) if (g_tg[i].y1 + 1 > rows) rows = g_tg[i].y1 + 1;
@@ -1280,7 +1284,8 @@ static void block_transfer(void) {
     uint32_t dx = R(GE_TRANSFERDSTPOS) & 0x3FF, dy = (R(GE_TRANSFERDSTPOS) >> 10) & 0x3FF;
     uint32_t w = (R(GE_TRANSFERSIZE) & 0x3FF) + 1, h = ((R(GE_TRANSFERSIZE) >> 10) & 0x3FF) + 1;
     uint32_t bpp = (R(GE_TRANSFERSTART) & 1) ? 4 : 2;
-    if (g_gpu && gpu_block_transfer(src, dst, sw, dw, sx, sy, dx, dy, w, h, bpp)) return;
+    if (g_gpu == 2 && vk_block_transfer(src, dst, sw, dw, sx, sy, dx, dy, w, h, bpp)) return;
+    if (g_gpu == 1 && gpu_block_transfer(src, dst, sw, dw, sx, sy, dx, dy, w, h, bpp)) return;
     for (uint32_t y = 0; y < h; y++)
         memmove(ADDR(dst + ((dy + y) * dw + dx) * bpp), ADDR(src + ((sy + y) * sw + sx) * bpp), w * bpp);
 }
@@ -1319,4 +1324,8 @@ void ge_cmd(uint32_t cmd, uint32_t data, uint32_t raw) {
     g_ge.regs[cmd] = data;
 }
 
+#include "render_common.inc"
+#include "render_vk.inc"
+#ifndef __ANDROID__
 #include "render_gpu.inc"
+#endif

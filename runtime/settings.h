@@ -4,7 +4,7 @@
 enum { PB_UP, PB_DOWN, PB_LEFT, PB_RIGHT, PB_CROSS, PB_CIRCLE, PB_SQUARE, PB_TRIANGLE, PB_L, PB_R, PB_START, PB_SELECT, PB_COUNT };
 
 typedef struct {
-    int renderer;     // 1 GPU (Direct3D 11), 0 software; takes effect at the next start
+    int renderer;     // 1 GPU (Direct3D 11), 2 GPU (Vulkan), 0 software; takes effect at the next start
     int res;          // internal resolution factor 1..4
     int scale;        // window size factor 1..6
     int fullscreen;
@@ -23,7 +23,7 @@ typedef struct {
     int aniso;        // anisotropic filtering: 0 off, 1 2x, 2 4x, 3 8x, 4 16x (graphics card)
     int scaling;      // 0 keep aspect, 1 integer steps, 2 stretch
     int show_fps;
-    int aspect;       // picture format: 0 16:9 (the PSP's own), 1 16:10, 2 3:2, 3 4:3 (more view at the top and bottom)
+    int aspect;       // picture format: 0 16:9 (the PSP's own), 1 16:10, 2 3:2, 3 4:3 (more view at the top and bottom), 4 19.5:9 (more at the sides)
     int versus;       // matches against the computer: controller 2 plays the opponent (versus.c)
     int vsync;        // wait for the screen's refresh when showing a picture (graphics card)
     int fastload;     // let the guest clock run ahead while the game loads silently (kernel.c)

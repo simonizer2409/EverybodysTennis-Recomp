@@ -6,7 +6,9 @@
 #include <stdint.h>
 #include <string.h>
 #include <windows.h>
+#ifndef __ANDROID__
 #include <bcrypt.h>
+#endif
 #include "savecrypt.h"
 
 static const uint8_t hash198C[16] = { 0xFA, 0xAA, 0x50, 0xEC, 0x2F, 0xDE, 0x54, 0x93, 0xAD, 0x14, 0xB2, 0xCE, 0xA5, 0x30, 0x05, 0xDF };
@@ -39,6 +41,85 @@ static const uint8_t *kirk_key(int id) {
     return NULL;
 }
 
+#ifdef __ANDROID__
+// small AES-128 (FIPS 197); only a few kilobytes are ever processed
+static uint8_t aes_s[256], aes_i[256];
+static uint8_t xt(uint8_t a) { return (uint8_t)((a << 1) ^ ((a & 0x80) ? 0x1B : 0)); }
+static uint8_t gm(uint8_t a, uint8_t b) { uint8_t r = 0; for (; b; b >>= 1, a = xt(a)) if (b & 1) r ^= a; return r; }
+static void aes_tables(void) {
+    if (aes_s[0]) return;
+    for (int i = 0; i < 256; i++) {
+        uint8_t v = 0;
+        if (i) for (int k = 1; k < 256; k++) if (gm((uint8_t)i, (uint8_t)k) == 1) { v = (uint8_t)k; break; }
+        uint8_t r = v;
+        for (int k = 0; k < 4; k++) { v = (uint8_t)((v << 1) | (v >> 7)); r ^= v; }
+        r ^= 0x63;
+        aes_i[r] = (uint8_t)i;
+        aes_s[i] = r;
+    }
+}
+static void aes_expand(const uint8_t *k, uint8_t *w) {
+    memcpy(w, k, 16);
+    uint8_t rc = 1;
+    for (int i = 16; i < 176; i += 4) {
+        uint8_t t[4] = { w[i - 4], w[i - 3], w[i - 2], w[i - 1] };
+        if (i % 16 == 0) {
+            uint8_t a = t[0];
+            t[0] = (uint8_t)(aes_s[t[1]] ^ rc); t[1] = aes_s[t[2]]; t[2] = aes_s[t[3]]; t[3] = aes_s[a];
+            rc = xt(rc);
+        }
+        for (int j = 0; j < 4; j++) w[i + j] = w[i - 16 + j] ^ t[j];
+    }
+}
+static void aes_block(const uint8_t *w, uint8_t *s, int enc) {
+    uint8_t t[16];
+    if (enc) {
+        for (int i = 0; i < 16; i++) s[i] ^= w[i];
+        for (int r = 1; r <= 10; r++) {
+            for (int c = 0; c < 4; c++) for (int k = 0; k < 4; k++) t[c * 4 + k] = aes_s[s[((c + k) & 3) * 4 + k]];
+            for (int c = 0; c < 4; c++) {
+                uint8_t *a = t + c * 4;
+                if (r < 10) {
+                    uint8_t b[4] = { a[0], a[1], a[2], a[3] };
+                    for (int k = 0; k < 4; k++) a[k] = (uint8_t)(xt(b[k]) ^ xt(b[(k + 1) & 3]) ^ b[(k + 1) & 3] ^ b[(k + 2) & 3] ^ b[(k + 3) & 3]);
+                }
+                for (int k = 0; k < 4; k++) s[c * 4 + k] = a[k] ^ w[r * 16 + c * 4 + k];
+            }
+        }
+    } else {
+        for (int i = 0; i < 16; i++) s[i] ^= w[160 + i];
+        for (int r = 9; r >= 0; r--) {
+            for (int c = 0; c < 4; c++) for (int k = 0; k < 4; k++) t[((c + k) & 3) * 4 + k] = aes_i[s[c * 4 + k]];
+            for (int c = 0; c < 4; c++) {
+                uint8_t a[4];
+                for (int k = 0; k < 4; k++) a[k] = t[c * 4 + k] ^ w[r * 16 + c * 4 + k];
+                for (int k = 0; k < 4; k++)
+                    s[c * 4 + k] = r ? (uint8_t)(gm(a[k], 14) ^ gm(a[(k + 1) & 3], 11) ^ gm(a[(k + 2) & 3], 13) ^ gm(a[(k + 3) & 3], 9)) : a[k];
+            }
+        }
+    }
+}
+static int aes_cbc(int id, uint8_t *buf, int len, int encrypt) {
+    const uint8_t *key = kirk_key(id);
+    if (!key || len <= 0 || (len & 15)) return -1;
+    uint8_t w[176], iv[16] = { 0 }, c[16];
+    aes_tables();
+    aes_expand(key, w);
+    for (int p = 0; p < len; p += 16) {
+        if (encrypt) {
+            for (int i = 0; i < 16; i++) buf[p + i] ^= iv[i];
+            aes_block(w, buf + p, 1);
+            memcpy(iv, buf + p, 16);
+        } else {
+            memcpy(c, buf + p, 16);
+            aes_block(w, buf + p, 0);
+            for (int i = 0; i < 16; i++) buf[p + i] ^= iv[i];
+            memcpy(iv, c, 16);
+        }
+    }
+    return 0;
+}
+#else
 // AES-128-CBC, IV 0, in place (len multiple of 16)
 static int aes_cbc(int id, uint8_t *buf, int len, int encrypt) {
     const uint8_t *key = kirk_key(id);
@@ -59,6 +140,7 @@ static int aes_cbc(int id, uint8_t *buf, int len, int encrypt) {
     if (alg) BCryptCloseAlgorithmProvider(alg, 0);
     return ok ? 0 : -1;
 }
+#endif
 
 static void memxor(uint8_t *d, const uint8_t *s, int n) { while (n-- > 0) *d++ ^= *s++; }
 

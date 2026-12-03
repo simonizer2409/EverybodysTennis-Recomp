@@ -386,6 +386,9 @@ int versus_inject(uint32_t *b) {
 // --wwatch ADDR (debugging): once player 1 has chosen, log the game functions that write to the guest
 // page holding ADDR..ADDR+0xA0 (page protection + single step, so the game keeps running)
 uint32_t g_wwatch_addr;
+#ifdef __ANDROID__
+static void ww_arm(void) {}
+#else
 static volatile LONG g_ww_armed;
 static uint8_t *g_ww_page;
 static LONG CALLBACK ww_handler(EXCEPTION_POINTERS *e) {
@@ -423,6 +426,7 @@ static void ww_arm(void) {
     VirtualProtect(g_ww_page, 4096, PAGE_READONLY, &old);
     log_msg("wwatch: armed for %08X", g_wwatch_addr);
 }
+#endif
 
 // shown by the game in its own font: default name in the game's language
 static void p2_name(char *name, int n) {

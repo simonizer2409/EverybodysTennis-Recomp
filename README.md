@@ -2,7 +2,7 @@
 
 **English** · [Deutsch](README.de.md)
 
-A static recompilation of the PSP game *Everybody's Tennis* (European version, UCES01420) for Windows.
+A static recompilation of the PSP game *Everybody's Tennis* (European version, UCES01420) for Windows and Android.
 The game's MIPS code is translated to C ahead of time and compiled into a native Windows program – no
 emulator is running.
 
@@ -15,7 +15,7 @@ emulator is running.
 
 - Story mode, free play, menus, music, voices, videos and saving work
 - **Internal resolution up to 8x** (3840×2176, 4K) with the Direct3D 11 renderer, software renderer as a fallback
-- **Picture formats** 16:9 (original), 16:10, 3:2 and 4:3 – the 3D camera shows more at the top and bottom
+- **Picture formats** 16:9 (original), 16:10, 3:2, 4:3 and 19.5:9 – the 3D camera shows more at the top and bottom
   instead of black bars ("Vert+", like the 3:2 CWCheat)
 - **Two players on one PC** in free play: player 2 takes over the computer opponent, or plays at your side
   in doubles against two computer players
@@ -39,7 +39,7 @@ emulator is running.
 
 1. Download `EverybodysTennisRecomp-Setup-<version>.exe` from the [Releases](../../releases) page.
 2. Start it. Windows SmartScreen may warn because the setup is not signed: click **More info → Run anyway**.
-3. Choose your language, select your disc image and the install folder.
+3. Choose your language, tick **Windows**, **Android** or both, then select your disc image and the install folder.
    The setup checks the image (disc ID and a checksum of the decrypted program) before anything is installed.
 4. Click **Install**. The setup decrypts the game program, translates it to C and compiles it with the
    bundled compiler. Depending on your PC this takes two to ten minutes.
@@ -51,13 +51,32 @@ saves and settings are kept.
 The setup can also run silently:
 
 ```powershell
-EverybodysTennisRecomp-Setup-0.2.exe /S /iso="D:\Games\Everybodys Tennis.iso" /lang=en
+EverybodysTennisRecomp-Setup-0.3.exe /S /iso="D:\Games\Everybodys Tennis.iso" /lang=en
 ```
 
-Options: `/dir=<folder>`, `/nodesktop`, `/nostartmenu`, `/importsave` (import the PPSSPP save).
+Options: `/target=windows|android|both`, `/apkdir=<folder>` (Android app), `/dir=<folder>`, `/nodesktop`, `/nostartmenu`, `/importsave` (import the PPSSPP save).
 
 **Uninstall:** *Settings → Apps → Installed apps → Everybody's Tennis Recomp*, or `Uninstall.exe` in the
 install folder. You are asked whether to keep your saves.
+
+## Android
+
+There is also an Android app (Android 10 or newer, 64-bit, graphics with Vulkan). It is built **on your PC from your
+own disc image**:
+
+1. Start the setup (the same file as for Windows) and select **Android**. Windows and Android together works too.
+2. Choose your disc image and a folder and click **Install**. This usually takes only a few minutes.
+3. Copy `EverybodysTennis.apk` and your disc image (`.iso`) to the phone.
+4. Tap the APK on the phone and allow the installation. In the app, choose your disc image.
+
+All settings are on the app's start screen: resolution, picture format (also **19.5:9** for phones), filters, sound,
+controllers, touch controls. You can also **import and export saves** there (ZIP or folder; from a PSP, PPSSPP or the
+Windows version).
+
+> The finished APK contains parts of your game. **Please do not share or upload it.**
+
+Your signing key is in `%LOCALAPPDATA%\EverybodysTennisRecomp\android-key.txt`. With the same key, new versions
+install over the old one. Without a window: `/S /target=android /iso=<image> /apkdir=<folder>`.
 
 ## Controls
 
@@ -81,10 +100,10 @@ controller all work.
 | Setting | |
 |---|---|
 | Player 2 in Free Play | Off, As opponent, Doubles: as partner |
-| Renderer | Graphics card (Direct3D 11) or Software (after a restart) |
+| Renderer | Graphics card (Direct3D 11 or Vulkan) or Software (after a restart) |
 | Internal resolution | 1x (480×272) up to 8x (3840×2176); up to 4x with the software renderer |
 | Picture filter, Scaling | Sharp or smooth; keep aspect, integer steps or stretched |
-| Picture format | 16:9, 16:10, 3:2, 4:3 |
+| Picture format | 16:9, 16:10, 3:2, 4:3, 19.5:9 |
 | Anti-aliasing (MSAA, FXAA), Anisotropic filtering | Smoother edges; sharper surfaces seen at an angle (graphics card only) |
 | Controls (tab) | Choose player 1 or 2: device (automatic, keyboard, a certain controller), keys and controller buttons for each player |
 | Generated pictures | Computes pictures in between (2x, 4x or 8x) up to a target of 60, 120, 240 pictures per second or no limit. Needs your own `Lossless.dll` (the program Lossless Scaling); it is not included |
@@ -178,10 +197,17 @@ Building the release setup (needs a finished build and a toolchain that also con
 `python\`):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Version 0.2
+powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Version 0.3
 ```
 
-This writes `dist\EverybodysTennisRecomp-Setup-0.2.exe` and `dist\SHA256SUMS.txt`. The setup contains
+Building the release setup additionally needs (for Android) JDK 17, the Android SDK with NDK, and the FFmpeg 8.1 Android jars of
+[bytedeco](https://github.com/bytedeco/javacpp-presets) in `download\ffmpeg-android\`. Build the native part before `release.ps1`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File android\native\build.ps1
+```
+
+`release.ps1` writes `dist\EverybodysTennisRecomp-Setup-0.3.exe` and `dist\SHA256SUMS.txt`. The setup contains
 the prebuilt runtime, the recompiler, a trimmed compiler and Python – but no game code or data. The
 folders `game\`, `generated\`, `bin\` and `build\` contain material derived from the game and must never
 be published.

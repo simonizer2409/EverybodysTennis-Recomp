@@ -8,6 +8,15 @@ texts are installed in the `licenses` folder next to the game.
 | [FFmpeg](https://ffmpeg.org/) 8.1 (`avcodec`, `avutil`, `swresample`), LGPL shared build from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) | Decoding the game's ATRAC3/ATRAC3plus music and H.264 videos at runtime | LGPL 2.1 or later (`licenses/FFmpeg-LGPL.txt`). The DLLs are unmodified and loaded dynamically; you may replace them with your own build of the same version. The source code is available from ffmpeg.org and the build scripts from the BtbN repository. |
 | [LLVM / Clang / LLD](https://llvm.org/) 22 and the [mingw-w64](https://www.mingw-w64.org/) headers and libraries, as packaged by [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) | Compiling the translated game code on your PC during setup (removed afterwards) | Apache 2.0 with LLVM exceptions; mingw-w64: ZPL, public domain and other permissive licenses (`licenses/LLVM-and-llvm-mingw.txt`) |
 | [CPython](https://www.python.org/) 3.12 (build from [python-build-standalone](https://github.com/astral-sh/python-build-standalone)), including `vcruntime140.dll` | Running the recompiler (`tools/recomp.py`) during setup (removed afterwards) | PSF License 2 (`licenses/Python.txt`); the Microsoft Visual C++ runtime DLLs are redistributed as part of CPython |
+| [Vulkan headers](https://github.com/KhronosGroup/Vulkan-Headers) (Khronos) | Compiling the Vulkan renderer (source only, in `runtime/vk/include`) | Apache 2.0 |
+
+For the Android app, the setup also bundles the components below. The license texts are written to the `licenses` folder next to the finished app.
+
+| Component | Used for | License |
+|---|---|---|
+| FFmpeg 8.1 for Android (`avcodec`, `avutil`, `swresample`; build by [bytedeco](https://github.com/bytedeco/javacpp-presets)) | Music and videos in the app | LGPL 3 or later (`licenses/FFmpeg-LGPL.txt`). The libraries are unmodified and loaded dynamically |
+| Parts of the [Android NDK](https://developer.android.com/ndk) (Bionic headers, link libraries, compiler-rt) | Compiling the translated game code for Android | BSD, Apache 2.0 and other permissive licenses (`licenses/Android-NDK.txt`) |
+| [AndroidX, Jetpack Compose, Material 3](https://developer.android.com/jetpack), [Kotlin](https://kotlinlang.org/) | The app's start screen | Apache 2.0 |
 
 Not bundled, used if present:
 - The PSP firmware fonts (`ltn8.pgf` …) of a local [PPSSPP](https://www.ppsspp.org/) installation are copied

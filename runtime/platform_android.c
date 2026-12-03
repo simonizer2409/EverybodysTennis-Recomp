@@ -1,0 +1,453 @@
+// Android: connection between the app (GameActivity.kt) and the game: screen, input, pause, text input,
+// glyphs. The game runs on a thread of its own; its guest threads are fibers, so Java is only called
+// from the helper thread below (Java checks the stack of its threads).
+#ifdef __ANDROID__
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <jni.h>
+#include <pthread.h>
+#include <unistd.h>
+#include <android/log.h>
+#include <android/native_window_jni.h>
+#include <windows.h>
+#include "hle.h"
+#include "log.h"
+#include "settings.h"
+#include "versus.h"
+
+int g_iso_fd = -1;
+volatile int g_audio_hold;
+Settings g_cfg;
+static char g_ini[MAX_PATH];
+static int g_sys_lang = 1;  // PSP language id of the phone's language
+
+int tennis_main(int argc, char **argv);
+static JavaVM *g_vm;
+static jobject g_host;  // GameActivity
+
+// ---------------------------------------------------------------- settings (written by the launcher)
+static const char *g_lang_code[6] = { "auto", "en", "fr", "es", "de", "it" };
+int settings_game_language(void) { return g_cfg.game_lang ? g_cfg.game_lang : g_sys_lang; }
+void settings_save(void) {}
+
+static int get(const char *sec, const char *key, int def, int lo, int hi) {
+    int v = (int)GetPrivateProfileIntA(sec, key, def, g_ini);
+    return v < lo ? lo : v > hi ? hi : v;
+}
+void settings_load(void) {
+    snprintf(g_ini, sizeof(g_ini), "%s\\tennis.ini", io_root());
+    g_cfg.renderer = get("video", "renderer", 1, 0, 1);
+    g_cfg.res = get("video", "resolution", 3, 1, 8);
+    g_cfg.filter = get("video", "filter", 1, 0, 2);
+    g_cfg.msaa = get("video", "msaa", 1, 0, 3);
+    g_cfg.up2d = get("video", "upscale2d", 1, 0, 1);
+    g_cfg.bright = get("color", "brightness", 100, 50, 150);
+    g_cfg.contrast = get("color", "contrast", 100, 50, 150);
+    g_cfg.satur = get("color", "saturation", 100, 0, 200);
+    g_cfg.fxaa = get("video", "fxaa", 0, 0, 1);
+    g_cfg.aniso = get("video", "anisotropic", 2, 0, 4);
+    g_cfg.scaling = get("video", "scaling", 0, 0, 2);
+    g_cfg.show_fps = get("video", "showfps", 0, 0, 1);
+    g_cfg.aspect = get("video", "aspect", 0, 0, 4);
+    static const float r[5] = { 480.f / 272.f, 1.6f, 1.5f, 4.f / 3.f, 19.5f / 9.f };
+    aspect_set(r[g_cfg.aspect]);
+    g_cfg.vsync = get("video", "vsync", 1, 0, 1);
+    g_cfg.lower = get("video", "lowerwhenbehind", 1, 0, 1);
+    g_cfg.sharp = get("video", "sharptext", 1, 0, 1);
+    g_cfg.fastload = get("general", "fastloading", 1, 0, 1);
+    g_cfg.versus = get("multiplayer", "versus", 0, 0, 2);
+    char lang[16];
+    GetPrivateProfileStringA("general", "ui_language", "", lang, sizeof(lang), g_ini);
+    g_cfg.ui_lang = !strcmp(lang, "de") ? 0 : !strcmp(lang, "en") ? 1 : g_sys_lang != 4;
+    GetPrivateProfileStringA("general", "game_language", "auto", lang, sizeof(lang), g_ini);
+    g_cfg.game_lang = 0;
+    for (int i = 1; i <= 5; i++) if (!strcmp(lang, g_lang_code[i])) g_cfg.game_lang = i;
+    g_cfg.vol_master = get("audio", "volume", 100, 0, 200);
+    g_cfg.vol_music = get("audio", "music", 100, 0, 200);
+    g_cfg.vol_sfx = get("audio", "effects", 100, 0, 200);
+}
+
+// ---------------------------------------------------------------- calls into Java
+enum { CALL_GLYPH = 1, CALL_TEXT, CALL_FATAL, CALL_BANNER };
+static pthread_mutex_t g_call_m = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_call_c = PTHREAD_COND_INITIALIZER;
+static int g_call, g_call_done;
+static int g_arg[4], g_out[8];
+static uint8_t *g_out_bits;
+static const char *g_call_text;
+static uint16_t g_text16[512];   // prompt / text in, text out
+static int g_text16_n;
+
+static void *java_thread(void *p) {
+    (void)p;
+    JNIEnv *e;
+    (*g_vm)->AttachCurrentThread(g_vm, &e, NULL);
+    jclass k = (*e)->GetObjectClass(e, g_host);
+    jmethodID m_glyph = (*e)->GetMethodID(e, k, "glyph", "(II[I)[B");
+    jmethodID m_text = (*e)->GetMethodID(e, k, "askText", "(Ljava/lang/String;I)Ljava/lang/String;");
+    jmethodID m_fatal = (*e)->GetMethodID(e, k, "fatal", "(Ljava/lang/String;)V");
+    jmethodID m_banner = (*e)->GetMethodID(e, k, "banner", "(I)V");
+    for (;;) {
+        pthread_mutex_lock(&g_call_m);
+        while (!g_call) pthread_cond_wait(&g_call_c, &g_call_m);
+        int what = g_call;
+        pthread_mutex_unlock(&g_call_m);
+        (*e)->PushLocalFrame(e, 16);
+        if (what == CALL_GLYPH) {
+            jintArray a = (*e)->NewIntArray(e, 8);
+            jbyteArray b = (*e)->CallObjectMethod(e, g_host, m_glyph, g_arg[0], g_arg[1], a);
+            (*e)->GetIntArrayRegion(e, a, 0, 8, g_out);
+            jsize n = b ? (*e)->GetArrayLength(e, b) : 0;
+            g_out_bits = malloc((size_t)n + 1);
+            if (n) (*e)->GetByteArrayRegion(e, b, 0, n, (jbyte *)g_out_bits);
+        } else if (what == CALL_TEXT) {
+            jstring s = (*e)->NewString(e, g_text16, g_text16_n);
+            jstring r = (*e)->CallObjectMethod(e, g_host, m_text, s, g_arg[0]);
+            g_text16_n = -1;
+            if (r) {
+                g_text16_n = (*e)->GetStringLength(e, r);
+                if (g_text16_n > 127) g_text16_n = 127;
+                (*e)->GetStringRegion(e, r, 0, g_text16_n, g_text16);
+            }
+        } else if (what == CALL_FATAL) {
+            (*e)->CallVoidMethod(e, g_host, m_fatal, (*e)->NewStringUTF(e, g_call_text));
+        } else if (what == CALL_BANNER) {
+            (*e)->CallVoidMethod(e, g_host, m_banner, g_arg[0]);
+        }
+        if ((*e)->ExceptionCheck(e)) { (*e)->ExceptionDescribe(e); (*e)->ExceptionClear(e); }
+        (*e)->PopLocalFrame(e, NULL);
+        pthread_mutex_lock(&g_call_m);
+        g_call = 0;
+        g_call_done = 1;
+        pthread_cond_broadcast(&g_call_c);
+        pthread_mutex_unlock(&g_call_m);
+    }
+    return NULL;
+}
+static pthread_mutex_t g_one = PTHREAD_MUTEX_INITIALIZER;
+static void java_call(int what) {  // g_one is held
+    pthread_mutex_lock(&g_call_m);
+    g_call_done = 0;
+    g_call = what;
+    pthread_cond_broadcast(&g_call_c);
+    while (!g_call_done) pthread_cond_wait(&g_call_c, &g_call_m);
+    pthread_mutex_unlock(&g_call_m);
+}
+int platform_glyph(int px, uint32_t code, int *m, uint8_t **bits) {
+    pthread_mutex_lock(&g_one);
+    g_arg[0] = px; g_arg[1] = (int)code;
+    g_out_bits = NULL;
+    memset(g_out, 0, sizeof(g_out));
+    java_call(CALL_GLYPH);
+    memcpy(m, g_out, sizeof(g_out));
+    *bits = g_out_bits;
+    pthread_mutex_unlock(&g_one);
+    return 1;
+}
+void platform_fatal(const char *text) {
+    pthread_mutex_lock(&g_one);
+    g_call_text = text;
+    java_call(CALL_FATAL);
+    pthread_mutex_unlock(&g_one);
+    for (;;) sleep(1);  // the app shows the message and ends the process
+}
+
+// ---------------------------------------------------------------- text input (sceUtilityOsk)
+char g_osk_auto[64];
+static int g_osk_status;
+static void sceUtilityOskInitStart(Ctx *c) {
+    uint32_t p = A0, data = RD32(p + 0x34);
+    uint32_t in = RD32(data + 0x20), out = RD32(data + 0x28);
+    int limit = (int)RD32(data + 0x30), n = 0;
+    if (limit <= 0 || limit > 127) limit = 127;
+    pthread_mutex_lock(&g_one);
+    g_text16_n = 0;
+    if (g_osk_auto[0]) { for (; g_osk_auto[n]; n++) g_text16[n] = (uint8_t)g_osk_auto[n]; g_text16_n = n; }
+    else {
+        if (in) for (; n < 127 && RD16(in + (uint32_t)n * 2); n++) g_text16[n] = (uint16_t)RD16(in + (uint32_t)n * 2);
+        g_text16_n = n;
+        g_arg[0] = limit;
+        java_call(CALL_TEXT);
+    }
+    int ok = g_text16_n >= 0;
+    if (ok) {
+        for (n = 0; n < limit && n < g_text16_n; n++) WR16(out + (uint32_t)n * 2, g_text16[n]);
+    } else for (n = 0; in && n < limit && RD16(in + (uint32_t)n * 2); n++) WR16(out + (uint32_t)n * 2, (uint16_t)RD16(in + (uint32_t)n * 2));
+    pthread_mutex_unlock(&g_one);
+    WR16(out + (uint32_t)n * 2, 0);
+    WR32(data + 0x2C, ok ? 2 : 1);
+    WR32(p + 0x1C, 0);
+    WR32(p + 0x38, 0);
+    g_osk_status = 1;
+    RET(0);
+}
+static void sceUtilityOskUpdate(Ctx *c) { if (g_osk_status == 2) g_osk_status = 3; RET(0); }
+static void sceUtilityOskShutdownStart(Ctx *c) { g_osk_status = 4; RET(0); }
+static void sceUtilityOskGetStatus(Ctx *c) {
+    int s = g_osk_status;
+    RET(s);
+    if (s == 1) g_osk_status = 2;
+    else if (s == 4) g_osk_status = 0;
+}
+void osk_register(void) {
+    static const HleReg regs[] = {
+        { 0xF6269B82, sceUtilityOskInitStart }, { 0x4B85C861, sceUtilityOskUpdate },
+        { 0x3DFAEBA9, sceUtilityOskShutdownStart }, { 0xF3F76017, sceUtilityOskGetStatus },
+    };
+    hle_register(regs, sizeof(regs) / sizeof(regs[0]));
+}
+
+// ---------------------------------------------------------------- scripted input (tests)
+typedef struct { double t; uint32_t b; int hold; } Ev;
+static Ev g_ev[2][512];
+static int g_nev[2];
+int g_autopress, g_shot_every, g_shot_from;
+static void load_script(const char *path, int p) {
+    static const struct { const char *n; uint32_t b; } map[] = {
+        { "UP", 0x10 }, { "DOWN", 0x40 }, { "LEFT", 0x80 }, { "RIGHT", 0x20 }, { "CROSS", 0x4000 }, { "CIRCLE", 0x2000 },
+        { "SQUARE", 0x8000 }, { "TRIANGLE", 0x1000 }, { "L", 0x100 }, { "R", 0x200 }, { "START", 0x8 }, { "SELECT", 0x1 } };
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    char line[256], btn[128];
+    while (fgets(line, sizeof(line), f) && g_nev[p] < 512) {
+        Ev e = { 0, 0, 150 };
+        if (sscanf(line, "%lf %127s %d", &e.t, btn, &e.hold) < 2) continue;
+        for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++) if (!strcasecmp(btn, map[i].n)) e.b = map[i].b;
+        if (e.b) g_ev[p][g_nev[p]++] = e;
+    }
+    fclose(f);
+    log_msg("input script %s: %d events", path, g_nev[p]);
+}
+void platform_load_input_script(const char *path) { load_script(path, 0); }
+void platform_load_input_script2(const char *path) { load_script(path, 1); }
+static uint32_t script(int p) {
+    double now = kernel_time_us() / 1e6;
+    uint32_t b = 0;
+    for (int i = 0; i < g_nev[p]; i++) if (now >= g_ev[p][i].t && now < g_ev[p][i].t + g_ev[p][i].hold / 1000.0) b |= g_ev[p][i].b;
+    return b;
+}
+
+// ---------------------------------------------------------------- input
+static volatile uint32_t g_pad[2];
+static volatile int g_stick[2] = { 0x8080, 0x8080 };  // y << 8 | x
+static int g_last_was_back;
+uint32_t platform_buttons(void) {
+    uint32_t v = g_pad[0] | script(0), inj;
+    if (versus_menu_pad2()) v |= g_pad[1] | script(1);
+    if (versus_inject(&inj)) v = inj;
+    static uint32_t prev;
+    if (v & ~prev & 0x6000) g_last_was_back = (v & ~prev & 0x2000) != 0;
+    prev = v;
+    return v;
+}
+int platform_last_was_back(void) { return g_last_was_back; }
+void platform_analog(uint8_t *x, uint8_t *y) { int s = g_stick[0]; *x = (uint8_t)s; *y = (uint8_t)(s >> 8); }
+uint32_t platform_buttons_p2(void) {
+    uint32_t b = g_pad[1] | script(1);
+    if (!versus_mirror()) return b;
+    uint32_t o = b & ~0xF0u;
+    if (b & 0x10) o |= 0x40;
+    if (b & 0x40) o |= 0x10;
+    if (b & 0x20) o |= 0x80;
+    if (b & 0x80) o |= 0x20;
+    return o;
+}
+void platform_analog_p2(uint8_t *x, uint8_t *y) {
+    int s = g_stick[1];
+    *x = (uint8_t)s; *y = (uint8_t)(s >> 8);
+    if (versus_mirror()) { *x = (uint8_t)(255 - *x); *y = (uint8_t)(255 - *y); }
+}
+
+// ---------------------------------------------------------------- sign of the character select, black picture
+static volatile int g_banner;
+static volatile DWORD g_banner_until;
+void platform_banner(int player) { g_banner = player; g_banner_until = GetTickCount() + 300; }
+static volatile DWORD g_cover_until;
+static volatile int g_cover;
+void platform_cover(int ms) { g_cover = ms > 0; g_cover_until = GetTickCount() + (DWORD)ms; }
+void platform_notice(const char *utf8) { (void)utf8; }
+void platform_fg_tick(void) {}
+int g_fg_active, g_fg_shown, g_fg_flip, g_fg_pending;
+
+// ---------------------------------------------------------------- screen
+static pthread_mutex_t g_win_m = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_win_c = PTHREAD_COND_INITIALIZER;
+static ANativeWindow *g_win;       // set by the app
+static int g_win_changed;
+static volatile int g_hold;        // the app is in the background
+volatile int g_fps;
+extern int g_res;
+
+static uint32_t *g_pixels;
+static int g_pixels_n;
+static void software_present(uint32_t fb, int stride, int fmt) {
+    if (g_pixels_n != g_res) { free(g_pixels); g_pixels = malloc((size_t)480 * 272 * 4 * g_res * g_res); g_pixels_n = g_res; }
+    int n = render_compose(fb, stride, fmt, g_pixels), w = 480 * n, h = 272 * n;
+    if (ANativeWindow_getWidth(g_win) != w || ANativeWindow_getHeight(g_win) != h)
+        ANativeWindow_setBuffersGeometry(g_win, w, h, WINDOW_FORMAT_RGBX_8888);
+    ANativeWindow_Buffer b;
+    if (ANativeWindow_lock(g_win, &b, NULL)) return;
+    for (int y = 0; y < h && y < b.height; y++) {
+        const uint32_t *s = g_pixels + (size_t)y * w;
+        uint32_t *d = (uint32_t *)b.bits + (size_t)y * b.stride;
+        if (g_cover) { memset(d, 0, (size_t)w * 4); continue; }
+        for (int x = 0; x < w && x < b.width; x++) d[x] = ((s[x] >> 16) & 0xFF) | (s[x] & 0xFF00) | ((s[x] & 0xFF) << 16) | 0xFF000000u;
+    }
+    ANativeWindow_unlockAndPost(g_win);
+}
+
+void platform_init(void) {
+    settings_load();
+    if (g_cfg.renderer && !render_gpu_init(NULL)) log_msg("renderer: software");
+    render_set_resolution(g_cfg.res);
+}
+
+static int wait_window(void) {  // a window to draw on; the guest clock stands still without one
+    if (g_win && !g_hold && !g_win_changed) return 1;
+    LARGE_INTEGER a, b;
+    QueryPerformanceCounter(&a);
+    pthread_mutex_lock(&g_win_m);
+    g_audio_hold = 1;
+    if (g_gpu) gpu_resize(0, 0);          // gives the old surface back
+    g_win_changed = 0;
+    pthread_cond_broadcast(&g_win_c);
+    while (!g_win || g_hold) {
+        pthread_cond_wait(&g_win_c, &g_win_m);
+        if (g_win_changed) { g_win_changed = 0; pthread_cond_broadcast(&g_win_c); }
+    }
+    g_audio_hold = 0;
+    pthread_mutex_unlock(&g_win_m);
+    QueryPerformanceCounter(&b);
+    kernel_add_pause((uint64_t)(b.QuadPart - a.QuadPart) / 1000);
+    return 1;
+}
+int platform_pump(void) {
+    if (!g_win || g_hold || g_win_changed) { g_paused = 1; wait_window(); g_paused = 0; }
+    return 1;
+}
+ANativeWindow *platform_window(void) { return g_win; }
+
+void platform_present(uint32_t fb, int stride, int fmt) {
+    static uint32_t last;
+    static int frames;
+    static DWORD t0;
+    if (g_cover && (int32_t)(g_cover_until - GetTickCount()) <= 0) g_cover = 0;
+    int flip = fb != last;
+    last = fb;
+    DWORD now = GetTickCount();
+    if (flip) frames++;
+    if (now - t0 >= 1000) { g_fps = (int)(frames * 1000u / (now - t0)); frames = 0; t0 = now; }
+    static int shown_banner;
+    int ban = g_banner && (int32_t)(g_banner_until - now) > 0 ? g_banner : 0;
+    if (ban != shown_banner) {
+        shown_banner = ban;
+        pthread_mutex_lock(&g_one);
+        g_arg[0] = ban;
+        java_call(CALL_BANNER);
+        pthread_mutex_unlock(&g_one);
+    }
+    static uint32_t count;
+    if ((!flip && (++count & 3)) || !g_win) return;  // pictures the processor writes do not flip
+    static DWORD fast_shown;  // fast loading: at most about 60 pictures per second
+    if (kernel_fast_loading()) {
+        if (now - fast_shown < 15) { if (g_gpu && flip) gpu_skip_present(); return; }
+        fast_shown = now;
+    }
+    if (g_gpu) gpu_present(fb, stride, fmt, 0, 0, 0, 0, g_cfg.filter);
+    else software_present(fb, stride, fmt);
+}
+int platform_covered(void) { return g_cover; }
+
+// ---------------------------------------------------------------- JNI
+typedef struct { char root[512], game[512], args[1024]; } StartArg;
+static void *game_thread(void *p) {
+    StartArg *s = p;
+    char *argv[64] = { "tennis", "--root", s->root, "--game", s->game };
+    int argc = 5;
+    for (char *t = strtok(s->args, " "); t && argc < 63; t = strtok(NULL, " ")) argv[argc++] = t;
+    argv[argc] = NULL;
+    pthread_setname_np(pthread_self(), "game");
+    nice(-4);
+    tennis_main(argc, argv);
+    return NULL;
+}
+
+// stderr goes to logcat
+static void *log_thread(void *p) {
+    int fd = (int)(intptr_t)p;
+    char b[1024];
+    int n = 0;
+    for (;;) {
+        ssize_t k = read(fd, b + n, sizeof(b) - 1 - (size_t)n);
+        if (k <= 0) return NULL;
+        n += (int)k;
+        char *nl;
+        b[n] = 0;
+        while ((nl = strchr(b, '\n'))) { *nl = 0; __android_log_write(ANDROID_LOG_INFO, "tennis", b); n -= (int)(nl + 1 - b); memmove(b, nl + 1, (size_t)n + 1); }
+        if (n >= (int)sizeof(b) - 2) n = 0;
+    }
+}
+
+static void copy_str(JNIEnv *e, jstring s, char *d, size_t n) {
+    const char *c = (*e)->GetStringUTFChars(e, s, NULL);
+    strncpy(d, c, n - 1);
+    d[n - 1] = 0;
+    (*e)->ReleaseStringUTFChars(e, s, c);
+}
+#define JFN(name) JNIEXPORT void JNICALL Java_de_tennisrecomp_app_Native_##name
+JFN(start)(JNIEnv *e, jclass k, jobject host, jstring root, jstring game, jint iso_fd, jint lang, jstring args) {
+    (void)k;
+    static int started;
+    if (started) return;
+    started = 1;
+    (*e)->GetJavaVM(e, &g_vm);
+    g_host = (*e)->NewGlobalRef(e, host);
+    g_iso_fd = iso_fd;
+    g_sys_lang = lang;
+    StartArg *s = calloc(1, sizeof(*s));
+    copy_str(e, root, s->root, sizeof(s->root));
+    copy_str(e, game, s->game, sizeof(s->game));
+    copy_str(e, args, s->args, sizeof(s->args));
+    int fds[2];
+    pthread_t t;
+    if (!pipe(fds)) { dup2(fds[1], 2); setvbuf(stderr, NULL, _IOLBF, 0); pthread_create(&t, NULL, log_thread, (void *)(intptr_t)fds[0]); }
+    pthread_create(&t, NULL, java_thread, NULL);
+    pthread_attr_t a;
+    pthread_attr_init(&a);
+    pthread_attr_setstacksize(&a, 8 << 20);
+    pthread_create(&t, &a, game_thread, s);
+}
+JFN(surface)(JNIEnv *e, jclass k, jobject surface) {
+    (void)k;
+    pthread_mutex_lock(&g_win_m);
+    ANativeWindow *old = g_win;
+    g_win = surface ? ANativeWindow_fromSurface(e, surface) : NULL;
+    g_win_changed = 1;
+    pthread_cond_broadcast(&g_win_c);
+    if (old) {  // until the game has let go of the old window
+        for (int i = 0; g_win_changed && i < 20; i++) {
+            struct timespec t;
+            clock_gettime(CLOCK_REALTIME, &t);
+            t.tv_nsec += 50000000;
+            if (t.tv_nsec >= 1000000000) { t.tv_sec++; t.tv_nsec -= 1000000000; }
+            pthread_cond_timedwait(&g_win_c, &g_win_m, &t);
+        }
+        ANativeWindow_release(old);
+    }
+    pthread_mutex_unlock(&g_win_m);
+}
+JFN(hold)(JNIEnv *e, jclass k, jboolean on) {
+    (void)e; (void)k;
+    pthread_mutex_lock(&g_win_m);
+    g_hold = on;
+    pthread_cond_broadcast(&g_win_c);
+    pthread_mutex_unlock(&g_win_m);
+}
+JFN(pad)(JNIEnv *e, jclass k, jint player, jint buttons, jint x, jint y) {
+    (void)e; (void)k;
+    g_pad[player & 1] = (uint32_t)buttons;
+    g_stick[player & 1] = (y << 8) | (x & 0xFF);
+}
+JNIEXPORT jint JNICALL Java_de_tennisrecomp_app_Native_fps(JNIEnv *e, jclass k) { (void)e; (void)k; return g_fps; }
+#endif

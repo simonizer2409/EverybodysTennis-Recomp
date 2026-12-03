@@ -104,7 +104,7 @@ static const wchar_t *item_help(int it) {
     case MI_FULL: return TR(L"Geht auch jederzeit mit F11 oder Alt+Enter.", L"Also works at any time with F11 or Alt+Enter.");
     case MI_SIZE: return TR(L"Größe des Fensters. Im Vollbild ohne Wirkung.", L"Size of the window. Has no effect in fullscreen.");
     case MI_FPS: return TR(L"Zeigt die Bilder pro Sekunde oben links. Das Spiel läuft mit 30.", L"Shows the frames per second at the top left. The game runs at 30.");
-    case MI_RENDERER: return TR(L"Die Grafikkarte ist schneller. Software hilft nur, wenn es mit ihr Probleme gibt. Gilt nach einem Neustart.", L"The graphics card is faster. Software only helps if there are problems with it. Takes effect after a restart.");
+    case MI_RENDERER: return TR(L"Die Grafikkarte ist schneller. Mit Vulkan gibt es kein HDR, kein Leuchten und keine Zwischenbilder. Software hilft nur bei Problemen. Gilt nach einem Neustart.", L"The graphics card is faster. Vulkan has no HDR, no glow and no generated pictures. Software only helps with problems. Takes effect after a restart.");
     case MI_VSYNC:
         return TR(L"Wartet bei jedem Bild auf den Bildschirm. Das verhindert zerrissene Bilder. Wirkt nur mit der Grafikkarte.",
                   L"Waits for the screen with every picture, which prevents tearing. Only works with the graphics card.");
@@ -220,7 +220,7 @@ static void menu_change(int dir) {
     case MI_KEYS: if (!dir) menu_goto(PG_CONTROLS); break;
     case MI_KEYRESET: if (!dir) controls_default(menu_player()); break;
     case MI_VERSUS: g_cfg.versus = (g_cfg.versus + 3 + step) % 3; break;
-    case MI_RENDERER: g_cfg.renderer = !g_cfg.renderer; break;
+    case MI_RENDERER: g_cfg.renderer = (g_cfg.renderer + 3 + step) % 3; break;
     case MI_RES:
         g_cfg.res = dir ? clampv(g_cfg.res + dir, 1, render_max_resolution()) : (g_cfg.res % render_max_resolution()) + 1;
         render_set_resolution(g_cfg.res);
@@ -249,7 +249,7 @@ static void menu_change(int dir) {
     case MI_PLAYER: g_ctl_player = !g_ctl_player; break;
     case MI_DEV: device_step(menu_player(), step); break;
     case MI_SCALING: g_cfg.scaling = (g_cfg.scaling + 3 + step) % 3; break;
-    case MI_ASPECT: g_cfg.aspect = (g_cfg.aspect + 4 + step) % 4; aspect_apply(); apply_window_size(); break;
+    case MI_ASPECT: g_cfg.aspect = (g_cfg.aspect + 5 + step) % 5; aspect_apply(); apply_window_size(); break;
     case MI_SIZE:
         g_cfg.scale = dir ? clampv(g_cfg.scale + dir, 1, 6) : (g_cfg.scale % 6) + 1;
         apply_window_size();

@@ -416,6 +416,9 @@ void profile_phase_dump(int phase) {
 static HANDLE g_main_thread;
 #define HPROF 8192
 static uint32_t g_hprof_off[HPROF], g_hprof_cnt[HPROF];
+#ifdef __ANDROID__
+static void hprof_sample_thread(HANDLE th) { (void)th; }
+#else
 static void hprof_sample_thread(HANDLE th) {
     if (!th) return;
     if (SuspendThread(th) == (DWORD)-1) return;
@@ -432,6 +435,7 @@ static void hprof_sample_thread(HANDLE th) {
     }
     ResumeThread(th);
 }
+#endif
 extern void *g_render_worker0;  // first rasteriser thread (render.c)
 static void hprof_sample(void) {
     hprof_sample_thread(g_main_thread);
@@ -486,9 +490,11 @@ static DWORD WINAPI watchdog(LPVOID p) {
 
 void kernel_run(void) {
     g_sched_fiber = ConvertThreadToFiberEx(NULL, FIBER_FLAG_FLOAT_SWITCH);
+#ifndef __ANDROID__
     if (g_profile)
         DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &g_main_thread,
                         THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, 0);
+#endif
     CreateThread(NULL, 0, watchdog, NULL, 0, NULL);
     g_next_vblank = kernel_time_us() + VBLANK_US;
     uint64_t last_pump = 0, last_dump = kernel_time_us();

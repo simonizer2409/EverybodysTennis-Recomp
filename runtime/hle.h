@@ -4,11 +4,19 @@
 #include "cpu.h"
 
 typedef struct { uint32_t stub; const char *lib; uint32_t nid; const char *name; } HleImport;
+#ifdef TENNIS_SPLIT  // the translated game is a library of its own, loaded at start (Android)
+extern const HleImport *g_imports;
+extern int g_num_imports;
+extern const FuncEntry *g_functable;
+extern int g_functable_count;
+extern uint32_t g_mod_base, g_mod_size, g_mod_entry, g_mod_gp, g_mod_text_start, g_mod_text_end;
+#else
 extern const HleImport g_imports[];
 extern const int g_num_imports;
 extern const FuncEntry g_functable[];
 extern const int g_functable_count;
 extern const uint32_t g_mod_base, g_mod_size, g_mod_entry, g_mod_gp, g_mod_text_start, g_mod_text_end;
+#endif
 
 void hle_call(Ctx *c, int idx);
 

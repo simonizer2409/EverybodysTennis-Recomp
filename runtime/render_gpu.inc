@@ -17,8 +17,6 @@
 #include <d3dcompiler.h>
 #include <dxgi1_6.h>
 
-int g_gpu;                      // 1 when the D3D11 backend draws
-static int g_gpu_res = 1, g_gpu_res_req = 1;
 static ID3D11Device *gd;
 static ID3D11DeviceContext *gx;
 static IDXGISwapChain *gsw;
@@ -36,19 +34,8 @@ static ID3D11RasterizerState *g_rs_scissor, *g_rs_plain;
 static ID3D11SamplerState *g_smp[8];  // bit0 linear, bit1 clamp u, bit2 clamp v
 static ID3D11BlendState *g_bs_opaque, *g_bs_alpha;
 static ID3D11DepthStencilState *g_ds_off;
-static uint64_t g_gpu_frame, g_flush_id;
 
 #define REL(p) do { if (p) { ((IUnknown *)(p))->lpVtbl->Release((IUnknown *)(p)); (p) = NULL; } } while (0)
-
-typedef struct { float x, y, z, iw, u, v, r, g, b, a, fog; } GV;  // main vertex, 44 bytes
-typedef struct { float x, y, u, v; } QV;                          // quad vertex
-#define GV_MAX (MAX_CMDS * 6)
-
-typedef struct {
-    float envc[4], fogc[4], fixa[4], texs[4], texr[4];
-    int f0[4], f1[4], f2[4];
-    float vp[4];
-} MainCB;
 
 // ---------------------------------------------------------------- shaders
 
@@ -395,17 +382,10 @@ static void rt_ms(GRT *r) {  // the multisampled picture is up to date
 
 // ---------------------------------------------------------------- VRAM <-> GPU synchronisation
 
-static uint32_t g_up_buf[512 * 512];
 
 // decode PSP rows y0..y1 of a buffer into g_up_buf (RGBA8, 512 wide) and the upload texture
 static void upload_rows(uint32_t base, uint32_t fbw, int fmt, int y0, int y1) {
-    int bpp = tbpp(fmt), w = fbw > 512 ? 512 : (int)fbw;
-    for (int y = y0; y <= y1; y++) {
-        const uint8_t *v = ADDR(base + (uint32_t)y * fbw * bpp);
-        uint32_t *d = g_up_buf + y * 512;
-        for (int x = 0; x < w; x++) d[x] = px_decode(v + x * bpp, fmt) | (fmt == 0 ? 0xFF000000u : 0);
-        for (int x = w; x < 512; x++) d[x] = 0;
-    }
+    rows_decode(base, fbw, fmt, y0, y1);
     D3D11_BOX box = { 0, (UINT)y0, 0, 512, (UINT)y1 + 1, 1 };
     ID3D11DeviceContext_UpdateSubresource(gx, (ID3D11Resource *)g_upload_tex, 0, &box, g_up_buf + y0 * 512, 512 * 4, 0);
 }
@@ -496,29 +476,6 @@ static void big_free(GTex *e) {
 }
 #define MAX_GTEX 1024
 static GTex g_tex[MAX_GTEX];
-static uint32_t g_tex_buf[1024 * 1024];
-
-static uint64_t hash_mem(const void *data, size_t n) {
-    const uint8_t *p = (const uint8_t *)data;
-    uint64_t h = 0x9E3779B97F4A7C15ull ^ (uint64_t)n;
-    size_t i = 0;
-    for (; i + 8 <= n; i += 8) {
-        uint64_t v;
-        memcpy(&v, p + i, 8);
-        h ^= v * 0x87C37B91114253D5ull;
-        h = ((h << 31) | (h >> 33)) * 0x4CF5AD432745937Full;
-    }
-    for (; i < n; i++) h = (h ^ p[i]) * 0x100000001B3ull;
-    return h ^ (h >> 29);
-}
-
-static void tex_decode(const DS *st, int w, int h) {
-    const DS *old = S;
-    S = st;
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) g_tex_buf[y * w + x] = fetch_texel(&st->tex, x, y);
-    S = old;
-}
 
 static ID3D11ShaderResourceView *tex_lookup(const DS *st, float *texs) {
     static const int bits[16] = { 16, 16, 16, 32, 4, 8, 16, 32, 4, 8, 8, 16, 16, 16, 16, 16 };
@@ -681,56 +638,7 @@ static int map_factor(int sel, int isdst, uint32_t fix, int *src1, int *use_bf) 
     return D3D11_BLEND_BLEND_FACTOR;
 }
 
-static void unpack_f(uint32_t c, float *o) {
-    o[0] = (c & 255) / 255.f; o[1] = ((c >> 8) & 255) / 255.f; o[2] = ((c >> 16) & 255) / 255.f; o[3] = (c >> 24) / 255.f;
-}
-
 // ---------------------------------------------------------------- drawing a queue
-
-static int *g_cmd_first, *g_cmd_count;
-
-static void gv_from_sv(GV *o, const SV *s, const SV *col) {
-    o->x = s->x; o->y = s->y; o->z = s->z / 65535.f; o->iw = s->iw;
-    o->u = s->uw / s->iw; o->v = s->vw / s->iw;
-    o->r = col->r; o->g = col->g; o->b = col->b; o->a = col->a; o->fog = s->fog;
-}
-
-static int emit_cmd(const Cmd *c, GV *v) {
-    if (c->kind == CMD_TRI) {
-        for (int i = 0; i < 3; i++) gv_from_sv(&v[i], &c->v[i], c->flat ? &c->fv : &c->v[i]);
-        return 3;
-    }
-    if (c->kind == CMD_SPRITE) {
-        const SV *a = &c->v[0], *b = &c->v[1];
-        float u0 = a->uw / a->iw, v0 = a->vw / a->iw, u1 = b->uw / b->iw, v1 = b->vw / b->iw;
-        GV k[4];
-        float xs[4] = { a->x, b->x, a->x, b->x }, ys[4] = { a->y, a->y, b->y, b->y };
-        float us[4] = { u0, u1, u0, u1 }, vs[4] = { v0, v0, v1, v1 };
-        for (int i = 0; i < 4; i++) {
-            k[i].x = xs[i]; k[i].y = ys[i]; k[i].z = b->z / 65535.f; k[i].iw = 1.f; k[i].u = us[i]; k[i].v = vs[i];
-            k[i].r = b->r; k[i].g = b->g; k[i].b = b->b; k[i].a = b->a; k[i].fog = b->fog;
-        }
-        v[0] = k[0]; v[1] = k[1]; v[2] = k[2]; v[3] = k[1]; v[4] = k[3]; v[5] = k[2];
-        return 6;
-    }
-    // line or point: a one pixel wide quad through the pixel centres
-    const SV *a = &c->v[0], *b = &c->v[1];
-    float ax = floorf(a->x) + 0.5f, ay = floorf(a->y) + 0.5f, bx = floorf(b->x) + 0.5f, by = floorf(b->y) + 0.5f;
-    float dx = bx - ax, dy = by - ay, len = sqrtf(dx * dx + dy * dy);
-    float tx = len > 1e-3f ? dx / len * 0.5f : 0.5f, ty = len > 1e-3f ? dy / len * 0.5f : 0.f;
-    float nx = -ty, ny = tx;
-    if (len <= 1e-3f) { nx = 0; ny = 0.5f; }
-    GV p0, p1;
-    gv_from_sv(&p0, a, a);
-    gv_from_sv(&p1, b, b);
-    GV k[4] = { p0, p0, p1, p1 };
-    k[0].x = ax - tx + nx; k[0].y = ay - ty + ny;
-    k[1].x = ax - tx - nx; k[1].y = ay - ty - ny;
-    k[2].x = bx + tx + nx; k[2].y = by + ty + ny;
-    k[3].x = bx + tx - nx; k[3].y = by + ty - ny;
-    v[0] = k[0]; v[1] = k[1]; v[2] = k[2]; v[3] = k[1]; v[4] = k[3]; v[5] = k[2];
-    return 6;
-}
 
 // the enlarged version of a texture that never changed, for 2D drawing; NULL: use the normal one
 static ID3D11ShaderResourceView *big_texture(GTex *e) {
@@ -782,7 +690,6 @@ static ID3D11SamplerState **aniso_sampler(int si) {
 }
 
 static int g_hdr_chain;             // the swap chain was made for HDR (16 bit float)
-static const Cmd *g_draw_cmd;  // first primitive of the run
 static void draw_run(const DS *st, int first, int count) {
     const Pipe *p = &st->P;
     int N = g_gpu_res;
@@ -968,6 +875,7 @@ static void bb_create(void) {
 }
 
 void gpu_resize(int cw, int ch) {
+    if (g_gpu == 2) { if (cw > 0 && ch > 0 && ((uint32_t)cw != vk_ext.width || (uint32_t)ch != vk_ext.height)) vk_sc_old = 1; return; }
     if (!g_gpu || cw <= 0 || ch <= 0 || (cw == g_bb_w && ch == g_bb_h)) return;
     ID3D11DeviceContext_OMSetRenderTargets(gx, 0, NULL, NULL);
     REL(g_bb_rtv);
@@ -1000,6 +908,7 @@ static ID3D11ShaderResourceView *display_source(uint32_t fb, int stride, int fmt
 }
 
 void gpu_set_overlay(const uint32_t *bgrx, int w, int h) {
+    if (g_gpu == 2) { vk_ovl_set(0, bgrx, w, h, 12, 8, 0.7f); return; }
     if (!bgrx) { g_ovl_on = 0; return; }
     if (w != g_ovl_w || h != g_ovl_h) {
         REL(g_ovl_srv); REL(g_ovl_tex);
@@ -1015,6 +924,7 @@ static ID3D11Texture2D *g_ban_tex;
 static ID3D11ShaderResourceView *g_ban_srv;
 static int g_ban_w, g_ban_h, g_ban_x, g_ban_y, g_ban_on;
 void gpu_set_banner(const uint32_t *bgra, int w, int h, int x, int y) {
+    if (g_gpu == 2) { vk_ovl_set(1, bgra, w, h, x, y, -1.f); return; }
     g_ban_on = 0;
     if (!bgra) return;
     if (w != g_ban_w || h != g_ban_h) {
@@ -1189,6 +1099,7 @@ static ID3D11ShaderResourceView *glow_pass(ID3D11ShaderResourceView *src, int n)
 int g_gpu_cover;
 // draws the PSP picture into the window rectangle (x,y,w,h) and presents
 void gpu_present(uint32_t fb, int stride, int fmt, int x, int y, int w, int h, int filter) {
+    if (g_gpu == 2) { vk_present(fb, stride, fmt, x, y, w, h, filter, g_gpu_cover, NULL); return; }
     if (!g_bb_rtv) return;
     float uw, vh;
     int n;
@@ -1260,10 +1171,19 @@ void gpu_present(uint32_t fb, int stride, int fmt, int x, int y, int w, int h, i
     g_gpu_frame++;
 }
 int g_gpu_novsync;
-void gpu_skip_present(void) { ID3D11DeviceContext_Flush(gx); g_gpu_frame++; }
+void gpu_skip_present(void) { if (g_gpu == 2) { vk_skip(); return; } ID3D11DeviceContext_Flush(gx); g_gpu_frame++; }
 
 // whole window picture from the CPU (settings menu)
 void gpu_present_image(const uint32_t *bgrx, int w, int h) {
+    if (g_gpu == 2) {
+        if (w <= 0 || h <= 0) return;
+        vk_begin();
+        if (vk_still.img && (vk_still.w != w || vk_still.h != h)) vk_img_free(&vk_still);
+        if (!vk_still.img && !vk_img_make(&vk_still, w, h, VK_FORMAT_B8G8R8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, 1)) return;
+        vk_upload(&vk_still, bgrx, w, 0, h, 0);
+        vk_present(0, 0, 0, 0, 0, 0, 0, 0, 0, &vk_still);
+        return;
+    }
     if (!g_bb_rtv || w <= 0 || h <= 0) return;
     if (w != g_img_w || h != g_img_h) {
         REL(g_img_srv); REL(g_img_tex);
@@ -1279,6 +1199,7 @@ void gpu_present_image(const uint32_t *bgrx, int w, int h) {
 
 // displayed picture at internal resolution as 0x00RRGGBB (menu background, screenshots); returns N
 int gpu_read_display(uint32_t fb, int stride, int fmt, uint32_t *dst) {
+    if (g_gpu == 2) return vk_read_display(fb, stride, fmt, dst);
     float uw, vh;
     int n;
     ID3D11ShaderResourceView *srv = display_source(fb, stride, fmt, &uw, &vh, &n);
@@ -1309,6 +1230,11 @@ int gpu_read_display(uint32_t fb, int stride, int fmt, uint32_t *dst) {
 // ---------------------------------------------------------------- start-up
 
 int render_gpu_init(void *hwnd) {
+    if (g_cfg.renderer == 2) {
+        g_vk_hwnd = hwnd;
+        if (vk_init()) return 1;
+        log_msg("gpu: no Vulkan - Direct3D 11");
+    }
     HMODULE dc = LoadLibraryA("d3dcompiler_47.dll");
     if (dc) p_D3DCompile = (pD3DCompile)GetProcAddress(dc, "D3DCompile");
     if (!p_D3DCompile) { log_msg("gpu: d3dcompiler_47.dll missing - software renderer"); return 0; }

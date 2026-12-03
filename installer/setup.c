@@ -6,8 +6,12 @@
 // the bare setup program) it removes an installation.
 //
 // Command line:
-//   Setup.exe [/lang=de|en] [/S /iso=<image> [/dir=<folder>] [/nodesktop] [/nostartmenu] [/importsave]]
+//   Setup.exe [/lang=de|en] [/S /iso=<image> [/target=windows|android|both] [/dir=<folder>] [/apkdir=<folder>]
+//             [/nodesktop] [/nostartmenu] [/importsave]]
 //   Uninstall.exe [/S] [/keepsaves]
+//
+// For Android the translated code is compiled for arm64 and put into the app (base.apk, without game code)
+// together with the memory image; the app is signed with a key that belongs to this user.
 #define COBJMACROS
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
@@ -33,6 +37,7 @@
 #define APP_NAME L"Everybody's Tennis Recomp"
 #define APP_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\EverybodysTennisRecomp"
 #define GAME_EXE L"EverybodysTennisRecomp.exe"
+#define APK_NAME L"EverybodysTennis.apk"
 #define DISC_ID "UCES01420"
 // SHA-256 of the decrypted program of the European disc (the only version the recompilation fits)
 #define ELF_SHA256 "c244d795c877bbe3090eac5dbd7904b57ecf1a4fe010f75493c74af0965c5fe6"
@@ -42,10 +47,12 @@
 enum {
     S_APP, S_BACK, S_NEXT, S_CANCEL, S_INSTALL, S_FINISH, S_CLOSE,
     S_WELCOME_T, S_WELCOME, S_LANG, S_DISCLAIMER,
+    S_TARGET_T, S_TARGET, S_WIN, S_WIN_D, S_ANDROID, S_ANDROID_D,
     S_ISO_T, S_ISO, S_BROWSE, S_ISO_OK, S_CHD_OK, S_ISO_BAD_OPEN, S_ISO_BAD_ID, S_ISO_BAD_EBOOT, S_ISO_BAD_HASH, S_FILTER,
     S_DIR_T, S_DIR, S_FREE, S_DESKTOP, S_STARTMENU, S_IMPORT, S_UPDATE, S_PICKDIR,
-    S_PROG_T, S_PROG, S_ST_EXTRACT, S_ST_CHD, S_ST_DECRYPT, S_ST_RECOMP, S_ST_COMPILE, S_ST_LINK, S_ST_COPY, S_ST_FINISH,
-    S_DONE_T, S_DONE, S_PLAY, S_FAIL_T, S_FAIL, S_CANCELLED, S_CONFIRM_CANCEL,
+    S_APK_T, S_APK, S_APK_NOTE,
+    S_PROG_T, S_PROG, S_ST_EXTRACT, S_ST_CHD, S_ST_DECRYPT, S_ST_RECOMP, S_ST_COMPILE, S_ST_LINK, S_ST_COPY, S_ST_FINISH, S_ST_APK_COMPILE, S_ST_APK, S_ST_APK_ISO,
+    S_DONE_T, S_DONE, S_DONE_APK, S_PLAY, S_OPEN, S_FAIL_T, S_FAIL, S_CANCELLED, S_CONFIRM_CANCEL,
     S_ERR_SPACE, S_ERR_DIR, S_ERR_PAYLOAD, S_ERR_PROC, S_ERR_RUNNING, S_ERR_WRITE, S_ERR_ISO,
     S_UN_ASK, S_UN_KEEP, S_UN_DONE, S_UN_KEPT, S_UN_NOTFOUND,
     S_COUNT
@@ -60,19 +67,26 @@ static const wchar_t *g_text[S_COUNT][2] = {
     { L"Fertigstellen", L"Finish" },
     { L"Schließen", L"Close" },
     { L"Willkommen", L"Welcome" },
-    { L"Dieses Setup richtet Everybody's Tennis (PSP) als eigenständiges Windows-Programm ein – mit höherer Auflösung, "
-      L"Breitbild-Formaten, Controller-Unterstützung und einem Zwei-Spieler-Modus.\n\n"
+    { L"Dieses Setup richtet Everybody's Tennis (PSP) als eigenständiges Windows-Programm ein und erstellt auf Wunsch eine "
+      L"Android-App – mit höherer Auflösung, Breitbild-Formaten, Controller-Unterstützung und einem Zwei-Spieler-Modus.\n\n"
       L"Du brauchst dafür ein Abbild deiner eigenen UMD (europäische Fassung, UCES01420) als .iso- oder .chd-Datei.\n\n"
       L"Das Setup enthält keine Spieldaten: Es entschlüsselt das Programm aus deinem Abbild und übersetzt es auf diesem PC. "
       L"Das dauert einige Minuten.",
-      L"This setup turns Everybody's Tennis (PSP) into a standalone Windows program – with higher resolutions, "
-      L"widescreen formats, controller support and a two-player mode.\n\n"
+      L"This setup turns Everybody's Tennis (PSP) into a standalone Windows program and, if you like, builds an Android app – "
+      L"with higher resolutions, widescreen formats, controller support and a two-player mode.\n\n"
       L"You need an image of your own UMD (European version, UCES01420) as an .iso or .chd file.\n\n"
       L"The setup contains no game data: it decrypts the program from your image and translates it on this PC. "
       L"This takes a few minutes." },
     { L"Sprache / Language:", L"Sprache / Language:" },
     { L"Inoffizielles Fanprojekt, nicht mit Sony Interactive Entertainment verbunden. „Everybody's Tennis“ ist eine Marke von Sony Interactive Entertainment.",
       L"Unofficial fan project, not affiliated with Sony Interactive Entertainment. \"Everybody's Tennis\" is a trademark of Sony Interactive Entertainment." },
+    { L"Windows oder Android?", L"Windows or Android?" },
+    { L"Wofür soll das Spiel eingerichtet werden? Du kannst auch beides auswählen.", L"What should the game be set up for? You can also choose both." },
+    { L"Windows – auf diesem PC installieren", L"Windows – install on this PC" },
+    { L"Eigenständiges Programm für Windows 10 und 11.", L"Standalone program for Windows 10 and 11." },
+    { L"Android – App (APK) für Handy oder Tablet erstellen", L"Android – build an app (APK) for a phone or tablet" },
+    { L"Für Android 10 oder neuer, 64 Bit. Die fertige App und dein Spielabbild kopierst du danach auf das Gerät.",
+      L"For Android 10 or newer, 64 bit. Afterwards you copy the finished app and your game image to the device." },
     { L"Dein Spiel", L"Your game" },
     { L"Wähle das Abbild deiner Everybody's Tennis-UMD (europäische Fassung, UCES01420). Unterstützt werden .iso- und .chd-Dateien.",
       L"Select the image of your Everybody's Tennis UMD (European version, UCES01420). Both .iso and .chd files work." },
@@ -101,6 +115,12 @@ static const wchar_t *g_text[S_COUNT][2] = {
     { L"Die vorhandene Installation wird aktualisiert. Spielstände und Einstellungen bleiben erhalten.",
       L"The existing installation will be updated. Saves and settings are kept." },
     { L"Installationsordner wählen", L"Choose the install folder" },
+    { L"Ordner für die Android-App", L"Folder for the Android app" },
+    { L"In welchem Ordner soll die fertige App (" APK_NAME L") gespeichert werden?", L"Which folder should the finished app (" APK_NAME L") be saved to?" },
+    { L"Die fertige App enthält Teile deines Spiels – gib sie deshalb nicht weiter. "
+      L"Bei einem CHD-Abbild wird die entpackte ISO (1,4 GB) daneben gelegt, weil das Handy sie braucht.",
+      L"The finished app contains parts of your game – so do not share it. "
+      L"With a CHD image, the unpacked ISO (1.4 GB) is put next to it because the phone needs it." },
     { L"Installation läuft", L"Installing" },
     { L"Das Spiel wird jetzt auf diesem PC übersetzt. Je nach Rechner dauert das zwei bis zehn Minuten.",
       L"The game is now being translated on this PC. Depending on the computer this takes two to ten minutes." },
@@ -112,12 +132,26 @@ static const wchar_t *g_text[S_COUNT][2] = {
     { L"Erstelle das Programm …", L"Linking the program …" },
     { L"Kopiere dein Spielabbild …", L"Copying your game image …" },
     { L"Richte Verknüpfungen ein …", L"Creating shortcuts …" },
+    { L"Kompiliere für Android – Teil %d von %d …", L"Compiling for Android – part %d of %d …" },
+    { L"Erstelle und signiere die Android-App …", L"Packing and signing the Android app …" },
+    { L"Kopiere das Spielabbild für das Handy …", L"Copying the game image for the phone …" },
     { L"Fertig", L"Done" },
     { L"Everybody's Tennis wurde installiert.\n\nIm Spiel öffnen Esc oder F1 die Einstellungen (Controller: Select + Start) – "
       L"dort findest du Auflösung, Bildformat, Sprache, Tastenbelegung und den Zwei-Spieler-Modus.",
       L"Everybody's Tennis has been installed.\n\nIn the game, Esc or F1 opens the settings (controller: Select + Start) – "
       L"with resolution, picture format, language, key bindings and the two-player mode." },
+    { L"Die Android-App ist fertig: " APK_NAME L"\n"
+      L"1. Kopiere die App und dein Spielabbild (.iso) auf das Handy.\n"
+      L"2. Tippe die App auf dem Handy in „Dateien“ an und erlaube die Installation.\n"
+      L"3. Öffne die App und wähle dort dein Spielabbild.\n"
+      L"Spätere Versionen von diesem PC lassen sich einfach darüber installieren.",
+      L"The Android app is ready: " APK_NAME L"\n"
+      L"1. Copy the app and your game image (.iso) to the phone.\n"
+      L"2. Tap the app in \"Files\" on the phone and allow the installation.\n"
+      L"3. Open the app and choose your game image there.\n"
+      L"Later versions built on this PC simply install over it." },
     { L"Jetzt spielen", L"Play now" },
+    { L"Ordner der Android-App öffnen", L"Open the folder of the Android app" },
     { L"Installation fehlgeschlagen", L"Installation failed" },
     { L"Fehler bei: %ls\n\n%ls\n\nEinzelheiten stehen im Protokoll:\n%ls", L"Failed at: %ls\n\n%ls\n\nDetails are in the log:\n%ls" },
     { L"Die Installation wurde abgebrochen.", L"The installation was cancelled." },
@@ -144,6 +178,8 @@ static int g_en;  // 0 German, 1 English
 
 static wchar_t g_self[MAX_PATH], g_iso[MAX_PATH], g_dir[MAX_PATH], g_work[MAX_PATH], g_logpath[MAX_PATH];
 static wchar_t g_ppsspp_save[MAX_PATH], g_ppsspp_fonts[MAX_PATH];
+static wchar_t g_apkdir[MAX_PATH];
+static int g_win = 1, g_android;  // what to make
 static int g_desktop = 1, g_startmenu = 1, g_import = 0, g_silent, g_update;
 static int g_iso_state;  // 0 nothing/bad, 1 valid ISO, 2 CHD (checked after unpacking)
 static Pak g_pak;
@@ -509,10 +545,15 @@ static int fail(const wchar_t *step, const wchar_t *msg) {
     return 0;
 }
 
-static int compile_all(void) {
+// the tables of the game get other names: the runtime in libtennis.so looks them up in libgame.so
+#define R_(n) L" -Dg_" L##n L"=game_" L##n
+#define ANDROID_RENAME R_("imports") R_("num_imports") R_("functable") R_("functable_count") R_("mod_base") R_("mod_size") \
+    R_("mod_entry") R_("mod_gp") R_("mod_text_start") R_("mod_text_end")
+
+static int compile_all(int android, int from, int to) {
     wchar_t pat[MAX_PATH], objdir[MAX_PATH];
     swprintf(pat, MAX_PATH, L"%ls\\gen\\*.c", g_work);
-    swprintf(objdir, MAX_PATH, L"%ls\\obj", g_work);
+    swprintf(objdir, MAX_PATH, L"%ls\\%ls", g_work, android ? L"aobj" : L"obj");
     CreateDirectoryW(objdir, NULL);
     wchar_t (*files)[64] = malloc(256 * sizeof(*files));
     int nf = 0;
@@ -543,7 +584,12 @@ static int compile_all(void) {
             wchar_t cmd[2048], base[64];
             wcsncpy(base, files[next], 63);
             base[wcslen(base) - 2] = 0;
-            swprintf(cmd, 2048,
+            if (android)
+                swprintf(cmd, 2048,
+                         L"\"%ls\\toolchain\\bin\\clang.exe\" --target=aarch64-linux-android29 --sysroot=android\\sysroot -c -O2 -std=gnu11 "
+                         L"-fno-strict-aliasing -fPIC -ffunction-sections -w %ls -Isdk\\include -Igen gen\\%ls -o aobj\\%ls.o",
+                         g_work, ANDROID_RENAME, files[next], base);
+            else swprintf(cmd, 2048,
                      L"\"%ls\\toolchain\\bin\\clang.exe\" -c -O2 -std=c11 -fno-strict-aliasing -w -D_CRT_SECURE_NO_WARNINGS "
                      L"-D_USE_MATH_DEFINES -DWIN32_LEAN_AND_MEAN -I\"%ls\\sdk\\include\" -I\"%ls\\gen\" \"%ls\\gen\\%ls\" -o \"%ls\\%ls.o\"",
                      g_work, g_work, g_work, g_work, files[next], objdir, base);
@@ -570,8 +616,8 @@ static int compile_all(void) {
             break;
         }
         done++;
-        status(T(S_ST_COMPILE), done < nf ? done + 1 : nf, nf);
-        progress(30 + done * 58 / nf);
+        status(T(android ? S_ST_APK_COMPILE : S_ST_COMPILE), done < nf ? done + 1 : nf, nf);
+        progress(from + done * (to - from) / nf);
     }
     for (int i = 0; i < running; i++) { TerminateProcess(procs[i], 1); WaitForSingleObject(procs[i], 5000); CloseHandle(procs[i]); }
     free(files);
@@ -579,19 +625,27 @@ static int compile_all(void) {
     return ok;
 }
 
-static int link_program(const wchar_t *out) {
+static int link_program(int android, const wchar_t *out) {
     size_t cap = 65536;
     wchar_t *cmd = malloc(cap * sizeof(wchar_t));
-    int n = swprintf(cmd, cap, L"\"%ls\\toolchain\\bin\\clang.exe\" -mwindows -o \"%ls\"", g_work, out);
+    int n;
+    if (android)
+        n = swprintf(cmd, cap, L"\"%ls\\toolchain\\bin\\ld.lld.exe\" -shared -m aarch64linux --eh-frame-hdr --hash-style=gnu -z max-page-size=16384 "
+                     L"-z now -z relro -Bsymbolic -s --gc-sections -o \"%ls\" android\\lib\\crtbegin_so.o", g_work, out);
+    else n = swprintf(cmd, cap, L"\"%ls\\toolchain\\bin\\clang.exe\" -mwindows -o \"%ls\"", g_work, out);
     wchar_t pat[MAX_PATH];
-    swprintf(pat, MAX_PATH, L"%ls\\obj\\*.o", g_work);
+    swprintf(pat, MAX_PATH, L"%ls\\%ls\\*.o", g_work, android ? L"aobj" : L"obj");
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW(pat, &fd);
     if (h != INVALID_HANDLE_VALUE) {
-        do n += swprintf(cmd + n, cap - (size_t)n, L" \"%ls\\obj\\%ls\"", g_work, fd.cFileName); while (FindNextFileW(h, &fd));
+        do n += android ? swprintf(cmd + n, cap - (size_t)n, L" aobj\\%ls", fd.cFileName)
+                           : swprintf(cmd + n, cap - (size_t)n, L" \"%ls\\obj\\%ls\"", g_work, fd.cFileName); while (FindNextFileW(h, &fd));
         FindClose(h);
     }
-    swprintf(cmd + n, cap - (size_t)n,
+    if (android)
+        swprintf(cmd + n, cap - (size_t)n, L" android\\lib\\libtennis.so android\\lib\\libm.so android\\lib\\libdl.so android\\lib\\libc.so "
+                 L"android\\lib\\libclang_rt.builtins-aarch64-android.a android\\lib\\crtend_so.o");
+    else swprintf(cmd + n, cap - (size_t)n,
              L" \"%ls\\sdk\\lib\\libtennisrt.a\" -luser32 -lgdi32 -lwinmm -lmsimg32 -ld3d11 -ldxguid -lsetupapi -lhid -lbcrypt -lgdiplus -lcomdlg32 "
              L"-Wl,--stack,16777216",
              g_work);
@@ -605,20 +659,46 @@ static int link_program(const wchar_t *out) {
     return 1;
 }
 
+// the Android app: base.apk + libgame.so + image.bin, signed with a key that belongs to this user
+static int make_apk(const wchar_t *py) {
+    wchar_t cmd[4096], keydir[MAX_PATH], out[MAX_PATH * 2], tmp[MAX_PATH * 2];
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\EverybodysTennisRecomp", keydir, MAX_PATH);
+    make_dirs(keydir);
+    swprintf(tmp, MAX_PATH * 2, L"%ls\\out.apk", g_work);
+    swprintf(cmd, 4096, L"\"%ls\" -I \"%ls\\tools\\apk.py\" android\\base.apk out.apk \"%ls\\android-key.txt\" "
+             L"lib/arm64-v8a/libgame.so=libgame.so assets/image.bin=gen\\image.bin", py, g_work, keydir);
+    int r = run_tool(cmd, g_work);
+    if (r) {
+        wchar_t m[128];
+        swprintf(m, 128, T(S_ERR_PROC), r);
+        return fail(T(S_ST_APK), g_cancel ? T(S_CANCELLED) : m);
+    }
+    swprintf(out, MAX_PATH * 2, L"%ls\\" APK_NAME, g_apkdir);
+    if (!CopyFileW(tmp, out, FALSE)) return fail(T(S_ST_APK), T(S_ERR_WRITE));
+    return 1;
+}
+
 static int do_install(void) {
     wchar_t p[MAX_PATH * 2], q[MAX_PATH * 2], cmd[4096];
     g_fail_step = NULL;
-    if (FindWindowW(L"EverybodysTennisRecomp", NULL)) return fail(T(S_INSTALL), T(S_ERR_RUNNING));
-    make_dirs(g_dir);
-    if (!dir_exists(g_dir)) return fail(T(S_INSTALL), T(S_ERR_DIR));
+    if (g_win && FindWindowW(L"EverybodysTennisRecomp", NULL)) return fail(T(S_INSTALL), T(S_ERR_RUNNING));
     // space: the image copy (unless already there) plus about 0.3 GB
-    ULARGE_INTEGER freeb;
+    int chd = has_ext(g_iso, L".chd");
     swprintf(p, MAX_PATH, L"%ls\\data\\disc.iso", g_dir);
-    double need = 0.3 + (file_exists(p) && !_wcsicmp(p, g_iso) ? 0 : 1.5);
-    if (GetDiskFreeSpaceExW(g_dir, &freeb, NULL, NULL) && freeb.QuadPart / 1073741824.0 < need) {
-        wchar_t m[256];
-        swprintf(m, 256, T(S_ERR_SPACE), need);
-        return fail(T(S_INSTALL), m);
+    double need_win = g_win ? 0.3 + (file_exists(p) && !_wcsicmp(p, g_iso) ? 0 : 1.5) : 0, need_apk = g_android ? (chd ? 1.6 : 0.1) : 0;
+    for (int i = 0; i < 2; i++) {
+        const wchar_t *d = i ? g_apkdir : g_dir;
+        double need = i ? need_apk : need_win;
+        if (!(i ? g_android : g_win)) continue;
+        make_dirs(d);
+        if (!dir_exists(d)) return fail(T(S_INSTALL), T(S_ERR_DIR));
+        if (g_win && g_android && !_wcsnicmp(g_dir, g_apkdir, 2)) need = need_win + need_apk;  // the same drive
+        ULARGE_INTEGER freeb;
+        if (GetDiskFreeSpaceExW(d, &freeb, NULL, NULL) && freeb.QuadPart / 1073741824.0 < need) {
+            wchar_t m[256];
+            swprintf(m, 256, T(S_ERR_SPACE), need);
+            return fail(T(S_INSTALL), m);
+        }
     }
     // work folder in %TEMP%
     wchar_t tmp[MAX_PATH];
@@ -626,7 +706,7 @@ static int do_install(void) {
     swprintf(g_work, MAX_PATH, L"%lsEverybodysTennisRecomp-build-%lu", tmp, GetCurrentProcessId());
     delete_tree(g_work);
     make_dirs(g_work);
-    logw(L"install to %ls, work %ls, image %ls", g_dir, g_work, g_iso);
+    logw(L"windows: %ls, android: %ls, work %ls, image %ls", g_win ? g_dir : L"-", g_android ? g_apkdir : L"-", g_work, g_iso);
 
     // 1. the tools (and the game's runtime files, which go straight to the install folder)
     status(T(S_ST_EXTRACT));
@@ -634,11 +714,13 @@ static int do_install(void) {
         if (g_cancel) return fail(T(S_ST_EXTRACT), T(S_CANCELLED));
         const PakEntry *e = &g_pak.e[i];
         int game = !strncmp(e->path, "game\\", 5);
+        if (game && !g_win) continue;
+        if (!g_android && (!strncmp(e->path, "android\\", 8) || !strncmp(e->path, "licenses\\", 9))) continue;
         if (game) {
             PakEntry g = *e;
             memmove(g.path, g.path + 5, strlen(g.path + 5) + 1);
             if (!pak_extract(&g_pak, &g, g_dir)) return fail(T(S_ST_EXTRACT), T(S_ERR_WRITE));
-        } else if (!pak_extract(&g_pak, e, g_work)) return fail(T(S_ST_EXTRACT), T(S_ERR_WRITE));
+        } else if (!pak_extract(&g_pak, e, !strncmp(e->path, "licenses\\", 9) ? g_apkdir : g_work)) return fail(T(S_ST_EXTRACT), T(S_ERR_WRITE));
         progress(1 + (int)(i * 9 / (g_pak.count ? g_pak.count : 1)));
     }
     swprintf(q, MAX_PATH, L"%ls\\python\\python.exe", g_work);
@@ -680,18 +762,36 @@ static int do_install(void) {
     }
     progress(30);
 
-    // 5. compile and link
-    if (!compile_all()) return 0;
+    // 5. the Android app
+    int mid = g_win && g_android ? 59 : 30;
+    if (g_android) {
+        if (!compile_all(1, 30, g_win ? 57 : 88)) return 0;
+        status(T(S_ST_APK));
+        if (!link_program(1, L"libgame.so")) return 0;
+        if (!make_apk(py)) return 0;
+        if (chd) {  // the phone needs the plain image
+            status(T(S_ST_APK_ISO));
+            swprintf(q, MAX_PATH, L"%ls\\EverybodysTennis.iso", g_apkdir);
+            if (g_win) {
+                BOOL cancel = FALSE;
+                if (!CopyFileExW(iso, q, NULL, NULL, &cancel, 0)) return fail(T(S_ST_APK_ISO), T(S_ERR_WRITE));
+            } else if (!MoveFileExW(iso, q, MOVEFILE_COPY_ALLOWED | MOVEFILE_REPLACE_EXISTING)) return fail(T(S_ST_APK_ISO), T(S_ERR_WRITE));
+        }
+    }
+    if (!g_win) { progress(100); logw(L"done"); return 1; }
+
+    // 6. the Windows program: compile and link
+    if (!compile_all(0, mid, 88)) return 0;
     status(T(S_ST_LINK));
     progress(89);
     swprintf(q, MAX_PATH, L"%ls\\" GAME_EXE L".new", g_dir);
-    if (!link_program(q)) return 0;
+    if (!link_program(0, q)) return 0;
     add_resources(q, iso);
     swprintf(p, MAX_PATH, L"%ls\\" GAME_EXE, g_dir);
     if (!MoveFileExW(q, p, MOVEFILE_REPLACE_EXISTING)) return fail(T(S_ST_LINK), T(S_ERR_WRITE));
     progress(92);
 
-    // 6. data: the memory image and the disc image
+    // 7. data: the memory image and the disc image
     swprintf(p, MAX_PATH, L"%ls\\data", g_dir);
     make_dirs(p);
     swprintf(p, MAX_PATH, L"%ls\\gen\\image.bin", g_work);
@@ -711,7 +811,7 @@ static int do_install(void) {
     }
     progress(98);
 
-    // 7. optional: firmware fonts and the save from PPSSPP; settings
+    // 8. optional: firmware fonts and the save from PPSSPP; settings
     status(T(S_ST_FINISH));
     if (g_ppsspp_fonts[0]) {
         swprintf(q, MAX_PATH, L"%ls\\data\\font", g_dir);
@@ -728,7 +828,7 @@ static int do_install(void) {
     if (!GetPrivateProfileStringW(L"general", L"game_language", L"", cur, 16, q))
         WritePrivateProfileStringW(L"general", L"game_language", g_en ? L"en" : L"de", q);
 
-    // 8. uninstaller (the bare setup program), shortcuts, "Apps & features" entry
+    // 9. uninstaller (the bare setup program), shortcuts, "Apps & features" entry
     swprintf(q, MAX_PATH, L"%ls\\Uninstall.exe", g_dir);
     {
         HANDLE in = CreateFileW(g_self, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
@@ -830,10 +930,11 @@ static int uninstall(int keep, int silent) {
 
 // ---------------------------------------------------------------- the wizard window
 
-enum { P_WELCOME, P_ISO, P_DIR, P_PROGRESS, P_DONE, P_COUNT };
+enum { P_WELCOME, P_TARGET, P_ISO, P_DIR, P_APK, P_PROGRESS, P_DONE, P_COUNT };
 enum {
     ID_BACK = 100, ID_NEXT, ID_CANCEL, ID_TITLE, ID_TEXT, ID_LANGL, ID_LANG, ID_DISCL, ID_ISO, ID_ISOBROWSE, ID_ISOSTATE,
-    ID_DIR, ID_DIRBROWSE, ID_FREE, ID_DESKTOP, ID_STARTMENU, ID_IMPORT, ID_UPDATE, ID_BAR, ID_STATUS, ID_PLAY
+    ID_DIR, ID_DIRBROWSE, ID_FREE, ID_DESKTOP, ID_STARTMENU, ID_IMPORT, ID_UPDATE, ID_BAR, ID_STATUS, ID_PLAY,
+    ID_WIN, ID_WIND, ID_ANDROID, ID_ANDROIDD, ID_APKDIR, ID_APKBROWSE, ID_APKNOTE, ID_OPEN
 };
 
 static int g_page, g_dpi = 96, g_installing, g_ok;
@@ -850,7 +951,9 @@ static const PageCtl g_pagectl[] = {
     { ID_DIR, P_DIR }, { ID_DIRBROWSE, P_DIR }, { ID_FREE, P_DIR }, { ID_DESKTOP, P_DIR }, { ID_STARTMENU, P_DIR },
     { ID_IMPORT, P_DIR }, { ID_UPDATE, P_DIR },
     { ID_BAR, P_PROGRESS }, { ID_STATUS, P_PROGRESS },
-    { ID_PLAY, P_DONE },
+    { ID_PLAY, P_DONE }, { ID_OPEN, P_DONE },
+    { ID_WIN, P_TARGET }, { ID_WIND, P_TARGET }, { ID_ANDROID, P_TARGET }, { ID_ANDROIDD, P_TARGET },
+    { ID_APKDIR, P_APK }, { ID_APKBROWSE, P_APK }, { ID_APKNOTE, P_APK },
 };
 
 static void update_free(void) {
@@ -879,8 +982,8 @@ static void set_iso(const wchar_t *path) {
 }
 
 static void apply_texts(void) {
-    static const int titles[P_COUNT] = { S_WELCOME_T, S_ISO_T, S_DIR_T, S_PROG_T, S_DONE_T };
-    static const int texts[P_COUNT] = { S_WELCOME, S_ISO, S_DIR, S_PROG, S_DONE };
+    static const int titles[P_COUNT] = { S_WELCOME_T, S_TARGET_T, S_ISO_T, S_DIR_T, S_APK_T, S_PROG_T, S_DONE_T };
+    static const int texts[P_COUNT] = { S_WELCOME, S_TARGET, S_ISO, S_DIR, S_APK, S_PROG, S_DONE };
     SetWindowTextW(g_wnd, T(S_APP));
     if (g_page == P_DONE && !g_ok) {
         wchar_t m[2048];
@@ -890,6 +993,11 @@ static void apply_texts(void) {
     } else {
         SetWindowTextW(ctl(ID_TITLE), T(titles[g_page]));
         SetWindowTextW(ctl(ID_TEXT), T(texts[g_page]));
+        if (g_page == P_DONE && g_android) {
+            wchar_t m[2048];
+            swprintf(m, 2048, L"%ls%ls%ls", g_win ? T(S_DONE) : L"", g_win ? L"\n\n" : L"", T(S_DONE_APK));
+            SetWindowTextW(ctl(ID_TEXT), m);
+        }
     }
     SetWindowTextW(ctl(ID_LANGL), T(S_LANG));
     SetWindowTextW(ctl(ID_DISCL), T(S_DISCLAIMER));
@@ -900,8 +1008,15 @@ static void apply_texts(void) {
     SetWindowTextW(ctl(ID_IMPORT), T(S_IMPORT));
     SetWindowTextW(ctl(ID_UPDATE), g_update ? T(S_UPDATE) : L"");
     SetWindowTextW(ctl(ID_PLAY), T(S_PLAY));
+    SetWindowTextW(ctl(ID_OPEN), T(S_OPEN));
+    SetWindowTextW(ctl(ID_WIN), T(S_WIN));
+    SetWindowTextW(ctl(ID_WIND), T(S_WIN_D));
+    SetWindowTextW(ctl(ID_ANDROID), T(S_ANDROID));
+    SetWindowTextW(ctl(ID_ANDROIDD), T(S_ANDROID_D));
+    SetWindowTextW(ctl(ID_APKBROWSE), T(S_BROWSE));
+    SetWindowTextW(ctl(ID_APKNOTE), T(S_APK_NOTE));
     SetWindowTextW(ctl(ID_BACK), T(S_BACK));
-    SetWindowTextW(ctl(ID_NEXT), g_page == P_DIR ? T(S_INSTALL) : g_page == P_DONE ? (g_ok ? T(S_FINISH) : T(S_CLOSE)) : T(S_NEXT));
+    SetWindowTextW(ctl(ID_NEXT), g_page == P_APK || (g_page == P_DIR && !g_android) ? T(S_INSTALL) : g_page == P_DONE ? (g_ok ? T(S_FINISH) : T(S_CLOSE)) : T(S_NEXT));
     SetWindowTextW(ctl(ID_CANCEL), T(S_CANCEL));
     if (g_page == P_ISO && g_iso[0]) set_iso(g_iso);
     if (g_page == P_DIR) update_free();
@@ -912,12 +1027,15 @@ static void show_page(int page) {
     for (size_t i = 0; i < sizeof(g_pagectl) / sizeof(g_pagectl[0]); i++) {
         int vis = g_pagectl[i].page == page;
         if (g_pagectl[i].id == ID_IMPORT && !g_ppsspp_save[0]) vis = 0;
-        if (g_pagectl[i].id == ID_PLAY && !g_ok) vis = 0;
+        if (g_pagectl[i].id == ID_PLAY && !(g_ok && g_win)) vis = 0;
+        if (g_pagectl[i].id == ID_OPEN && !(g_ok && g_android)) vis = 0;
         ShowWindow(ctl(g_pagectl[i].id), vis ? SW_SHOW : SW_HIDE);
     }
-    ShowWindow(ctl(ID_BACK), page == P_ISO || page == P_DIR ? SW_SHOW : SW_HIDE);
+    ShowWindow(ctl(ID_BACK), page >= P_TARGET && page <= P_APK ? SW_SHOW : SW_HIDE);
     ShowWindow(ctl(ID_CANCEL), page == P_DONE ? SW_HIDE : SW_SHOW);
-    EnableWindow(ctl(ID_NEXT), page != P_PROGRESS && (page != P_ISO || g_iso_state));
+    EnableWindow(ctl(ID_NEXT), page != P_PROGRESS && (page != P_ISO || g_iso_state) && (page != P_TARGET || g_win || g_android));
+    // the last page has more text
+    SetWindowPos(ctl(ID_TEXT), NULL, 0, 0, S(552), S(page == P_DONE ? 220 : page == P_WELCOME ? 170 : 62), SWP_NOMOVE | SWP_NOZORDER);
     ShowWindow(ctl(ID_NEXT), page == P_PROGRESS ? SW_HIDE : SW_SHOW);
     apply_texts();
     InvalidateRect(g_wnd, NULL, TRUE);
@@ -935,7 +1053,7 @@ static void browse_iso(void) {
     if (GetOpenFileNameW(&of)) set_iso(file);
 }
 
-static void browse_dir(void) {
+static void browse_dir(int apk) {
     IFileOpenDialog *d = NULL;
     if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog, (void **)&d))) return;
     DWORD o = 0;
@@ -950,9 +1068,9 @@ static void browse_dir(void) {
                 wchar_t d2[MAX_PATH];
                 // a new subfolder unless the chosen one is already ours or empty
                 swprintf(d2, MAX_PATH, L"%ls\\" GAME_EXE, p);
-                if (file_exists(d2)) wcsncpy(d2, p, MAX_PATH);
+                if (apk || file_exists(d2)) wcsncpy(d2, p, MAX_PATH);
                 else swprintf(d2, MAX_PATH, L"%ls%ls" L"EverybodysTennisRecomp", p, p[wcslen(p) - 1] == L'\\' ? L"" : L"\\");
-                SetWindowTextW(ctl(ID_DIR), d2);
+                SetWindowTextW(ctl(apk ? ID_APKDIR : ID_DIR), d2);
                 CoTaskMemFree(p);
             }
             IShellItem_Release(it);
@@ -962,13 +1080,18 @@ static void browse_dir(void) {
     update_free();
 }
 
+static void get_dir(int id, wchar_t *out) {
+    GetWindowTextW(ctl(id), out, MAX_PATH);
+    size_t n = wcslen(out);
+    while (n > 3 && out[n - 1] == L'\\') out[--n] = 0;
+}
+
 static void start_install(void) {
-    GetWindowTextW(ctl(ID_DIR), g_dir, MAX_PATH);
-    size_t n = wcslen(g_dir);
-    while (n > 3 && g_dir[n - 1] == L'\\') g_dir[--n] = 0;
+    get_dir(ID_DIR, g_dir);
+    get_dir(ID_APKDIR, g_apkdir);
     g_desktop = IsDlgButtonChecked(g_wnd, ID_DESKTOP) == BST_CHECKED;
     g_startmenu = IsDlgButtonChecked(g_wnd, ID_STARTMENU) == BST_CHECKED;
-    g_import = g_ppsspp_save[0] && IsDlgButtonChecked(g_wnd, ID_IMPORT) == BST_CHECKED;
+    g_import = g_win && g_ppsspp_save[0] && IsDlgButtonChecked(g_wnd, ID_IMPORT) == BST_CHECKED;
     g_installing = 1;
     g_cancel = 0;
     SendMessageW(ctl(ID_BAR), PBM_SETPOS, 0, 0);
@@ -997,6 +1120,18 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         SendMessageW(cb, CB_SETCURSEL, (WPARAM)g_en, 0);
         mk(L"STATIC", 0, ID_DISCL, 24, 290, 552, 44);
         SendMessageW(ctl(ID_DISCL), WM_SETFONT, (WPARAM)g_font_small, 0);
+        // what to make
+        mk(L"BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, ID_WIN, 24, 130, 552, 22);
+        mk(L"STATIC", 0, ID_WIND, 42, 154, 534, 36);
+        mk(L"BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, ID_ANDROID, 24, 206, 552, 22);
+        mk(L"STATIC", 0, ID_ANDROIDD, 42, 230, 534, 40);
+        CheckDlgButton(h, ID_WIN, g_win ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(h, ID_ANDROID, g_android ? BST_CHECKED : BST_UNCHECKED);
+        // Android app
+        mk(L"EDIT", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, ID_APKDIR, 24, 130, 430, 24);
+        mk(L"BUTTON", BS_PUSHBUTTON | WS_TABSTOP, ID_APKBROWSE, 462, 129, 114, 26);
+        mk(L"STATIC", 0, ID_APKNOTE, 24, 170, 552, 60);
+        SetWindowTextW(ctl(ID_APKDIR), g_apkdir);
         // image
         mk(L"EDIT", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, ID_ISO, 24, 130, 430, 24);
         mk(L"BUTTON", BS_PUSHBUTTON | WS_TABSTOP, ID_ISOBROWSE, 462, 129, 114, 26);
@@ -1018,7 +1153,9 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         SendMessageW(ctl(ID_BAR), PBM_SETRANGE32, 0, 100);
         mk(L"STATIC", SS_ENDELLIPSIS, ID_STATUS, 24, 180, 552, 22);
         // done
-        mk(L"BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, ID_PLAY, 24, 230, 552, 22);
+        mk(L"BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, ID_PLAY, 24, 290, 552, 22);
+        mk(L"BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, ID_OPEN, 24, 316, 552, 22);
+        CheckDlgButton(h, ID_OPEN, BST_CHECKED);
         CheckDlgButton(h, ID_PLAY, BST_CHECKED);
         // buttons
         mk(L"BUTTON", BS_PUSHBUTTON | WS_TABSTOP, ID_BACK, 270, 368, 96, 28);
@@ -1056,7 +1193,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         SetBkColor(dc, RGB(255, 255, 255));
         SetTextColor(dc, RGB(26, 26, 26));
         if (id == ID_ISOSTATE) SetTextColor(dc, g_iso_state ? RGB(16, 124, 16) : RGB(196, 43, 28));
-        if (id == ID_DISCL || id == ID_FREE) SetTextColor(dc, RGB(96, 96, 96));
+        if (id == ID_DISCL || id == ID_FREE || id == ID_WIND || id == ID_ANDROIDD || id == ID_APKNOTE) SetTextColor(dc, RGB(96, 96, 96));
         if (id == ID_TITLE) SetTextColor(dc, RGB(0, 84, 166));
         return (LRESULT)g_white;
     }
@@ -1066,7 +1203,13 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (HIWORD(w) == CBN_SELCHANGE) { g_en = (int)SendMessageW(ctl(ID_LANG), CB_GETCURSEL, 0, 0); apply_texts(); }
             break;
         case ID_ISOBROWSE: browse_iso(); break;
-        case ID_DIRBROWSE: browse_dir(); break;
+        case ID_DIRBROWSE: browse_dir(0); break;
+        case ID_APKBROWSE: browse_dir(1); break;
+        case ID_WIN: case ID_ANDROID:
+            g_win = IsDlgButtonChecked(h, ID_WIN) == BST_CHECKED;
+            g_android = IsDlgButtonChecked(h, ID_ANDROID) == BST_CHECKED;
+            EnableWindow(ctl(ID_NEXT), g_win || g_android);
+            break;
         case ID_ISO:
             if (HIWORD(w) == EN_KILLFOCUS) {
                 wchar_t p[MAX_PATH];
@@ -1075,17 +1218,23 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
             }
             break;
         case ID_DIR: if (HIWORD(w) == EN_CHANGE) update_free(); break;
-        case ID_BACK: if (g_page == P_ISO || g_page == P_DIR) show_page(g_page - 1); break;
+        case ID_BACK:
+            if (g_page == P_APK && !g_win) show_page(P_ISO);
+            else if (g_page >= P_TARGET && g_page <= P_APK) show_page(g_page - 1);
+            break;
         case ID_NEXT:
-            if (g_page == P_WELCOME) show_page(P_ISO);
+            if (g_page == P_WELCOME) show_page(P_TARGET);
+            else if (g_page == P_TARGET) { if (g_win || g_android) show_page(P_ISO); }
             else if (g_page == P_ISO) {
                 wchar_t p[MAX_PATH];
                 GetWindowTextW(ctl(ID_ISO), p, MAX_PATH);
                 if (wcscmp(p, g_iso)) set_iso(p);
-                if (g_iso_state) show_page(P_DIR);
-            } else if (g_page == P_DIR) start_install();
+                if (g_iso_state) show_page(g_win ? P_DIR : P_APK);
+            } else if (g_page == P_DIR && g_android) show_page(P_APK);
+            else if (g_page == P_DIR || g_page == P_APK) start_install();
             else if (g_page == P_DONE) {
-                if (g_ok && IsDlgButtonChecked(h, ID_PLAY) == BST_CHECKED) {
+                if (g_ok && g_android && IsDlgButtonChecked(h, ID_OPEN) == BST_CHECKED) ShellExecuteW(NULL, L"open", g_apkdir, NULL, NULL, SW_SHOWNORMAL);
+                if (g_ok && g_win && IsDlgButtonChecked(h, ID_PLAY) == BST_CHECKED) {
                     wchar_t exe[MAX_PATH];
                     swprintf(exe, MAX_PATH, L"%ls\\" GAME_EXE, g_dir);
                     ShellExecuteW(NULL, L"open", exe, NULL, g_dir, SW_SHOWNORMAL);
@@ -1165,13 +1314,19 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
         wcsncpy(g_dir, base, MAX_PATH);
     }
 
+    PWSTR dl = NULL;
+    if (SUCCEEDED(SHGetKnownFolderPath(&FOLDERID_Downloads, 0, NULL, &dl))) { swprintf(g_apkdir, MAX_PATH, L"%ls\\EverybodysTennis-Android", dl); CoTaskMemFree(dl); }
+
     if (g_silent) {
         const wchar_t *iso = arg_value(argc, argv, L"/iso="), *dir = arg_value(argc, argv, L"/dir=");
         if (iso) wcsncpy(g_iso, iso, MAX_PATH - 1);
         if (dir) wcsncpy(g_dir, dir, MAX_PATH - 1);
+        const wchar_t *apk = arg_value(argc, argv, L"/apkdir="), *target = arg_value(argc, argv, L"/target=");
+        if (apk) wcsncpy(g_apkdir, apk, MAX_PATH - 1);
+        if (target) { g_android = !_wcsicmp(target, L"android") || !_wcsicmp(target, L"both"); g_win = _wcsicmp(target, L"android") != 0; }
         g_desktop = !has_arg(argc, argv, L"/nodesktop");
         g_startmenu = !has_arg(argc, argv, L"/nostartmenu");
-        g_import = has_arg(argc, argv, L"/importsave");
+        g_import = g_win && has_arg(argc, argv, L"/importsave");
         wchar_t msg[512];
         if (!g_iso[0] || !check_iso(g_iso, msg, 512, NULL, NULL)) {
             status(L"%ls", g_iso[0] ? msg : L"/iso= missing");

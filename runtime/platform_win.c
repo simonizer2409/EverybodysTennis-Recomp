@@ -90,15 +90,15 @@ static int clampv(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v
 
 // picture format (g_cfg.aspect): width / height of the shown picture; the camera is widened to match
 static double aspect_ratio(void) {
-    static const double r[4] = { 480.0 / 272.0, 16.0 / 10.0, 3.0 / 2.0, 4.0 / 3.0 };
-    return r[g_cfg.aspect & 3];
+    static const double r[5] = { 480.0 / 272.0, 16.0 / 10.0, 3.0 / 2.0, 4.0 / 3.0, 19.5 / 9.0 };
+    return r[g_cfg.aspect];
 }
-static void aspect_apply(void) { g_aspect_k = g_cfg.aspect ? (float)((480.0 / 272.0) / aspect_ratio()) : 1.0f; }
+static void aspect_apply(void) { aspect_set((float)aspect_ratio()); }
 static int window_h(int scale) { return (int)(480 * scale / aspect_ratio() + 0.5); }
 
 void settings_load(void) {
     snprintf(g_ini, sizeof(g_ini), "%s\\tennis.ini", io_root());
-    g_cfg.renderer = GetPrivateProfileIntA("video", "renderer", 1, g_ini) != 0;
+    g_cfg.renderer = clampv((int)GetPrivateProfileIntA("video", "renderer", 1, g_ini), 0, 2);
     g_cfg.res = clampv((int)GetPrivateProfileIntA("video", "resolution", 1, g_ini), 1, 8);
     g_cfg.scale = clampv((int)GetPrivateProfileIntA("video", "scale", 2, g_ini), 1, 6);
     g_cfg.fullscreen = GetPrivateProfileIntA("video", "fullscreen", 0, g_ini) != 0;
@@ -122,7 +122,7 @@ void settings_load(void) {
     g_cfg.aniso = clampv((int)GetPrivateProfileIntA("video", "anisotropic", 4, g_ini), 0, 4);
     g_cfg.scaling = clampv((int)GetPrivateProfileIntA("video", "scaling", 0, g_ini), 0, 2);
     g_cfg.show_fps = GetPrivateProfileIntA("video", "showfps", 0, g_ini) != 0;
-    g_cfg.aspect = clampv((int)GetPrivateProfileIntA("video", "aspect", 0, g_ini), 0, 3);
+    g_cfg.aspect = clampv((int)GetPrivateProfileIntA("video", "aspect", 0, g_ini), 0, 4);
     aspect_apply();
     g_cfg.vsync = GetPrivateProfileIntA("video", "vsync", 1, g_ini) != 0;
     g_cfg.lower = GetPrivateProfileIntA("video", "lowerwhenbehind", 1, g_ini) != 0;
@@ -374,7 +374,7 @@ static void item_text(int i, wchar_t *l, wchar_t *v, int n) {
     }
     case MI_RENDERER:
         wcsncpy(l, L"Renderer", n);
-        swprintf(v, n, L"%ls%ls", g_cfg.renderer ? TR(L"Grafikkarte (Direct3D 11)", L"Graphics card (Direct3D 11)") : L"Software",
+        swprintf(v, n, L"%ls%ls", g_cfg.renderer == 2 ? TR(L"Grafikkarte (Vulkan)", L"Graphics card (Vulkan)") : g_cfg.renderer ? TR(L"Grafikkarte (Direct3D 11)", L"Graphics card (Direct3D 11)") : L"Software",
                  g_cfg.renderer != g_gpu ? TR(L" – nach Neustart", L" – after restart") : L"");
         break;
     case MI_RES: {
@@ -400,7 +400,7 @@ static void item_text(int i, wchar_t *l, wchar_t *v, int n) {
         const wchar_t *more = TR(L"mehr Bild in der Höhe", L"more picture at the top and bottom");
         wcsncpy(l, TR(L"Bildformat", L"Picture format"), n);
         if (!g_cfg.aspect) wcsncpy(v, L"16:9 (Original)", n);
-        else swprintf(v, n, L"%ls (%ls)", (const wchar_t *[]){ L"", L"16:10", L"3:2", L"4:3" }[g_cfg.aspect & 3], more);
+        else swprintf(v, n, L"%ls (%ls)", (const wchar_t *[]){ L"", L"16:10", L"3:2", L"4:3", L"19.5:9" }[g_cfg.aspect], g_cfg.aspect == 4 ? TR(L"mehr links/rechts", L"more at the sides") : more);
         break;
     }
     case MI_SIZE:

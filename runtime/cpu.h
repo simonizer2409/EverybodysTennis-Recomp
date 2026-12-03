@@ -35,7 +35,8 @@ void versus_hit(struct Ctx *c, uint32_t a);
     if (g_fncov) { uint16_t *fc_ = &g_fncov[((a) - 0x08800000u) >> 2]; if (*fc_ != 0xFFFF) (*fc_)++; } } while (0)
 void trace_dump(const char *why);
 void hook_aspect(struct Ctx *c);  // native patches (patches.c, tools/recomp.py HOOKS)
-extern float g_aspect_k;
+void hook_aspect_x(struct Ctx *c);
+void aspect_set(float ratio);
 
 typedef void (*GuestFn)(Ctx *c);
 typedef struct { uint32_t addr; GuestFn fn; } FuncEntry;

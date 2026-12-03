@@ -1,0 +1,6 @@
+-dontwarn okhttp3.**
+-dontwarn org.conscrypt.**
+-dontwarn com.google.re2j.**
+-dontwarn org.jspecify.**
+-keep class de.tennisrecomp.app.Native { *; }
+-keep class de.tennisrecomp.app.GameActivity { *; }
