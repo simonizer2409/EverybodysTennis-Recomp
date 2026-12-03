@@ -14,7 +14,7 @@ kompiliert. Es läuft kein Emulator.
 ## Funktionen
 
 - Story-Modus, Freies Spiel, Menüs, Musik, Sprachausgabe, Videos und Speichern funktionieren
-- **Interne Auflösung bis 8x** (3840×2176, 4K) mit dem Direct3D-11-Renderer, Software-Renderer als Ausweichlösung
+- **Interne Auflösung bis 8x** (3840×2176, 4K) mit dem Vulkan-Renderer, Software-Renderer als Ausweichlösung
 - **Bildformate** 16:9 (Original), 16:10, 3:2, 4:3 und 19,5:9: Die 3D-Kamera zeigt oben und unten mehr Bild statt
   schwarzer Balken („Vert+“, wie der 3:2-CWCheat)
 - **Zu zweit an einem PC** im Freien Spiel: Spieler 2 übernimmt den Computergegner oder spielt im Doppel
@@ -29,7 +29,7 @@ kompiliert. Es läuft kein Emulator.
 ## Voraussetzungen
 
 - Windows 10 oder 11, 64 Bit
-- Eine Grafikkarte mit Direct3D 11 (jede aus den letzten zehn Jahren, auch eingebaute)
+- Eine Grafikkarte mit Vulkan und aktuellem Treiber. Ohne Vulkan läuft nur der langsame Software-Renderer
 - Während der Installation etwa 2,3 GB freier Speicher (danach 1,7 GB), 4 GB Arbeitsspeicher
 - Ein Abbild **deiner eigenen** UMD von *Everybody's Tennis*, europäische Fassung **UCES01420**, als
   `.iso` oder `.chd`. Die UMD lässt sich mit einer PSP mit Custom Firmware auslesen. Die nordamerikanische
@@ -53,7 +53,7 @@ bleiben erhalten.
 Ohne Fenster (z. B. für Skripte):
 
 ```powershell
-EverybodysTennisRecomp-Setup-0.3.exe /S /iso="D:\Spiele\Everybodys Tennis.iso" /lang=de
+EverybodysTennisRecomp-Setup-0.4.exe /S /iso="D:\Spiele\Everybodys Tennis.iso" /lang=de
 ```
 
 Weitere Schalter: `/target=windows|android|both`, `/apkdir=<Ordner>` (Android-App), `/dir=<Ordner>`, `/nodesktop`, `/nostartmenu`, `/importsave` (PPSSPP-Spielstand übernehmen).
@@ -102,14 +102,15 @@ mit einer kurzen Erklärung. Bedienbar mit Tastatur, Maus und Controller.
 | Eintrag | |
 |---|---|
 | Spieler 2 im Freien Spiel | Aus, Als Gegner, Doppel: als Partner |
-| Renderer | Grafikkarte (Direct3D 11 oder Vulkan) oder Software (nach Neustart) |
+| Renderer | Vulkan oder Software (nach Neustart) |
 | Interne Auflösung | 1x (480×272) bis 8x (3840×2176); mit dem Software-Renderer bis 4x |
 | Bildfilter, Skalierung | Scharf oder weich; seitenrichtig, ganzzahlig oder gestreckt |
 | Bildformat | 16:9, 16:10, 3:2, 4:3, 19,5:9 |
 | Kantenglättung (MSAA, FXAA), Anisotrope Filterung | Glattere Kanten; schärfere schräg gesehene Flächen (nur mit Grafikkarte) |
 | Steuerung (Reiter) | Spieler 1 oder 2 wählen: Gerät (automatisch, Tastatur, ein bestimmter Controller), Tasten und Controller-Knöpfe je Spieler |
-| Zwischenbilder | Berechnet Bilder dazwischen (2x, 4x oder 8x), Ziel 60, 120, 240 Bilder pro Sekunde oder ohne Grenze. Braucht deine eigene `Lossless.dll` (Programm Lossless Scaling), sie ist nicht enthalten |
-| Farbe (Reiter) | Helligkeit, Kontrast, Sättigung, Leuchten; HDR-Ausgabe für HDR-Bildschirme (nur mit Grafikkarte) |
+| Grafiktreiber (Android) | Turnip-Treiber als ZIP-Datei importieren (nur Handys mit Adreno-Grafik). Läuft er nicht, wird der Treiber des Handys benutzt. Bei Bildfehlern die Zeichenart *Direkt* versuchen; gegen Flackern gibt es einen eigenen Schalter. Es ist kein Treiber enthalten |
+| Zwischenbilder | Berechnet Bilder dazwischen (2x, 4x oder 8x), Ziel 60, 120, 240 Bilder pro Sekunde oder ohne Grenze. Braucht deine eigene `Lossless.dll` (Programm Lossless Scaling), sie ist nicht enthalten. Der erste Start dauert ein paar Sekunden länger. Auf Android wählst du die Datei in den Einstellungen der App |
+| Farbe (Reiter) | Helligkeit, Kontrast, Sättigung, Leuchten; HDR-Ausgabe für HDR-Bildschirme (nur mit Grafikkarte; auf Android braucht der Bildschirm HDR10) |
 | 2D-Grafiken glätten | Glattere Kanten für Menübilder, ab 2x Auflösung (nur mit Grafikkarte) |
 | Scharfe Schrift | Schärfere Kanten für Texte des Spiels, ab 2x Auflösung (nur mit Grafikkarte) |
 | VSync | Wartet bei jedem Bild auf den Bildschirm (nur mit Grafikkarte) |

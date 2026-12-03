@@ -27,6 +27,7 @@ vec4 sharp(vec2 uv, vec2 d) {  // text: bicubic, then steeper edges the larger a
     s.a = clamp((s.a / top - 0.58) * n + 0.58, 0.0, 1.0) * top;
     return s;
 }
+vec3 lim(vec3 x) { return (f2.w & 2) != 0 ? max(x, 0.0) : clamp(x, 0.0, 1.0); }
 void main() {
     vec4 c = clamp(icol, 0.0, 1.0);
 #ifdef DUAL
@@ -47,11 +48,17 @@ void main() {
         else if (fn == 1) { c.rgb = f0.z != 0 ? mix(c.rgb, t.rgb, t.a) : t.rgb; }
         else if (fn == 2) { c.rgb = mix(c.rgb, envc.rgb, t.rgb); if (f0.z != 0) c.a *= t.a; }
         else if (fn == 3) { c.rgb = t.rgb; if (f0.z != 0) c.a = t.a; }
-        else { c.rgb = clamp(c.rgb + t.rgb, 0.0, 1.0); if (f0.z != 0) c.a *= t.a; }
-        if (f0.w != 0) c.rgb = clamp(c.rgb * 2.0, 0.0, 1.0);
+        else { c.rgb = lim(c.rgb + t.rgb); if (f0.z != 0) c.a *= t.a; }
+        if (f0.w != 0) c.rgb = lim(c.rgb * 2.0);
     }
     if (f1.x != 0) c.rgb = mix(fogc.rgb, c.rgb, clamp(fog, 0.0, 1.0));
     if (f1.y != 0) { int a = int(c.a * 255.0 + 0.5) & f2.y; if (!cmpf(f1.z, a, f2.x & f2.y)) discard; }
+    // HDR: nearly white parts of the 3D picture get brighter; menus and displays (2D) do not
+    if ((f2.w & 2) != 0) {
+        float hi = max(c.r, max(c.g, c.b)), lo = min(c.r, min(c.g, c.b)), m = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+        float k = clamp((m - 0.65) / 0.35, 0.0, 1.0) * clamp(1.0 - 2.0 * (hi - lo) / max(hi, 0.001), 0.0, 1.0);
+        c.rgb *= 1.0 + vp.z * k * k;
+    }
     // blend factors of the source are applied here (then the source factor is 1)
     int sm = int(vp.w + 0.5);
     float a = c.a;

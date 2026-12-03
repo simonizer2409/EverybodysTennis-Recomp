@@ -4,7 +4,7 @@
 enum { PB_UP, PB_DOWN, PB_LEFT, PB_RIGHT, PB_CROSS, PB_CIRCLE, PB_SQUARE, PB_TRIANGLE, PB_L, PB_R, PB_START, PB_SELECT, PB_COUNT };
 
 typedef struct {
-    int renderer;     // 1 GPU (Direct3D 11), 2 GPU (Vulkan), 0 software; takes effect at the next start
+    int renderer;     // 1 graphics card (Vulkan), 0 software; takes effect at the next start
     int res;          // internal resolution factor 1..4
     int scale;        // window size factor 1..6
     int fullscreen;
@@ -52,7 +52,7 @@ int render_max_resolution(void);  // 8 with the GPU renderer, 4 in software
 int render_compose(uint32_t fb, int stride, int fmt, uint32_t *dst);  // returns the factor used
 extern int g_res;
 
-// Direct3D 11 backend (render_gpu.inc)
+// Vulkan backend (render_vk.inc)
 extern int g_gpu;
 int render_gpu_init(void *hwnd);
 void gpu_resize(int cw, int ch);
@@ -64,7 +64,7 @@ int fg_dll_path(char *out, int n);
 int fg_failed(void);
 void fg_retry(void);
 float gpu_hdr_white(void);  // nits in use
-int gpu_hdr_state(void);  // 0 off, 1 shown, 2 Windows or the screen is not in HDR mode, 3 after a restart
+int gpu_hdr_state(void);  // 0 off, 1 shown, 2 Windows or the screen is not in HDR mode, 3 after a restart, 4 not offered by the driver
 void gpu_skip_present(void);  // a picture that is not shown
 extern int g_gpu_novsync;    // fast loading: do not wait for the screen
 int gpu_res(void);

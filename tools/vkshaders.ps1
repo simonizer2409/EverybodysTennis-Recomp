@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent $PSScriptRoot)
 $glslc = (Get-ChildItem "$env:LOCALAPPDATA\Android\Sdk\ndk\*\shader-tools\windows-x86_64\glslc.exe" | Select-Object -Last 1).FullName
 $out = "// made by tools\vkshaders.ps1 from runtime\vk\*.vert, *.frag`n"
-foreach ($s in @('main.vert', ''), @('main.frag', ''), @('main.frag', 'DUAL'), @('quad.vert', ''), @('quad.frag', ''), @('down.frag', ''), @('up.frag', ''), @('fxaa.frag', ''), @('up2.frag', '')) {
+foreach ($s in @('main.vert', ''), @('main.frag', ''), @('main.frag', 'DUAL'), @('quad.vert', ''), @('quad.frag', ''), @('down.frag', ''), @('up.frag', ''), @('fxaa.frag', ''), @('up2.frag', ''), @('bright.frag', ''), @('blur.frag', ''), @('enc.frag', '')) {
     $n = $s[0].Replace('.', '_') + $(if ($s[1]) { '_dual' } else { '' })
     $a = @('-O', '--target-env=vulkan1.0', '-mfmt=num', '-o', "$env:TEMP\spv.txt", "runtime\vk\$($s[0])")
     if ($s[1]) { $a = @("-D$($s[1])") + $a }

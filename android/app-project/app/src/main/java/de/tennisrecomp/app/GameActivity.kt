@@ -28,6 +28,7 @@ import android.view.WindowManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.TextView
+import android.widget.Toast
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
@@ -73,8 +74,37 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         val lang = when (Locale.getDefault().language) { "fr" -> 2; "es" -> 3; "de" -> 4; "it" -> 5; else -> 1 }
         val fd = openIso()
         if (fd < 0) { fatal(getString(R.string.no_iso)); return }
+        pickRate()
+        val drv = if (prefs.int("video", "renderer", 1) != 0) Files.driver(this, prefs.str("video", "driver", "")) else null
+        if (drv != null) { Files.driverTrial(this).writeText("1"); Native.driver(drv.path, prefs.int("video", "driverdraw", 0), prefs.int("video", "driverflicker", 0) != 0); watchDriver() }
         Native.start(this, root.path, Files.game(this), fd, lang, intent.getStringExtra("args") ?: "")
-        main.post(object : Runnable { override fun run() { fpsText.text = "${Native.fps()} fps"; main.postDelayed(this, 500) } })
+        main.post(object : Runnable { override fun run() { val out = Native.fpsOut(); fpsText.text = if (out > 0) "${Native.fps()} → $out fps" else if (out < 0) tr("${Native.fps()} fps (Zwischenbilder nicht möglich)", "${Native.fps()} fps (generated pictures not possible)") else "${Native.fps()} fps"; main.postDelayed(this, 500) } })
+    }
+
+    /** The driver works once pictures are shown. */
+    private fun watchDriver() {
+        main.postDelayed({
+            if (Native.driverState() < 0) {
+                Files.driverTrial(this).delete()
+                Toast.makeText(this, tr("Der importierte Treiber läuft hier nicht. Es wird der Treiber des Handys benutzt.", "The imported driver does not work here. The phone's own driver is used."), Toast.LENGTH_LONG).show()
+            } else if (Native.fps() > 0) Files.driverTrial(this).delete()
+            else watchDriver()
+        }, 500)
+    }
+
+    /** A screen refresh rate that fits the generated pictures. */
+    private fun pickRate() {
+        @Suppress("DEPRECATION") val d = windowManager.defaultDisplay
+        var hz = d.refreshRate
+        val fg = prefs.int("framegen", "on", 0)
+        if (fg > 0 && Files.dll(this).exists()) {
+            val want = minOf(30 shl fg, intArrayOf(60, 120, 240, 100000)[prefs.int("framegen", "limit", 0).coerceIn(0, 3)])
+            val cur = d.mode
+            val same = d.supportedModes.filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
+            val m = same.filter { it.refreshRate > want - 2 }.minByOrNull { it.refreshRate } ?: same.maxByOrNull { it.refreshRate }
+            if (m != null) { hz = m.refreshRate; window.attributes = window.attributes.apply { preferredDisplayModeId = m.modeId } }
+        }
+        Native.screen(hz, Files.hdrNits(this))
     }
 
     private fun openIso(): Int {
@@ -93,6 +123,8 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         if (prefs.int("video", "scaling", 0) != 2) {
             ph = (w / ar).roundToInt()
             if (ph > h) { ph = h; pw = (h * ar).roundToInt() }
+            val step = ph / 272
+            if (prefs.int("video", "scaling", 0) == 1 && step > 0) { ph = 272 * step; pw = (ph * ar).roundToInt() }
         }
         val lp = surface.layoutParams as FrameLayout.LayoutParams
         if (lp.width != pw || lp.height != ph) { lp.width = pw; lp.height = ph; surface.post { surface.layoutParams = lp } }
@@ -119,10 +151,11 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     override fun onWindowFocusChanged(f: Boolean) { super.onWindowFocusChanged(f); if (f) hideBars() }
     override fun onResume() { super.onResume(); Native.hold(false) }
     override fun onPause() { Native.hold(true); super.onPause() }
+    override fun onStop() { Files.driverTrial(this).delete(); super.onStop() }
     override fun onDestroy() { super.onDestroy(); if (isFinishing) Process.killProcess(Process.myPid()) }
 
     override fun surfaceCreated(h: SurfaceHolder) {}
-    override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, ht: Int) { if (!seen) { seen = true; Native.surface(h.surface) } }
+    override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, ht: Int) { Native.view(w, ht); if (!seen) { seen = true; Native.surface(h.surface) } }
     override fun surfaceDestroyed(h: SurfaceHolder) { seen = false; Native.surface(null) }
     private var seen = false
 

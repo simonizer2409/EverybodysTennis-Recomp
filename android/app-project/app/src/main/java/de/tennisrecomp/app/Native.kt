@@ -10,7 +10,12 @@ object Native {
     @JvmStatic external fun surface(s: Surface?)
     @JvmStatic external fun hold(on: Boolean)
     @JvmStatic external fun pad(player: Int, buttons: Int, x: Int, y: Int)
+    @JvmStatic external fun view(w: Int, h: Int)
+    @JvmStatic external fun driver(path: String, draw: Int, flicker: Boolean)
+    @JvmStatic external fun driverState(): Int
     @JvmStatic external fun fps(): Int
+    @JvmStatic external fun fpsOut(): Int
+    @JvmStatic external fun screen(hz: Float, nits: Float)
 }
 
 /** Buttons of the PSP. */

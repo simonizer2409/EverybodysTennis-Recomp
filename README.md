@@ -14,7 +14,7 @@ emulator is running.
 ## Features
 
 - Story mode, free play, menus, music, voices, videos and saving work
-- **Internal resolution up to 8x** (3840×2176, 4K) with the Direct3D 11 renderer, software renderer as a fallback
+- **Internal resolution up to 8x** (3840×2176, 4K) with the Vulkan renderer, software renderer as a fallback
 - **Picture formats** 16:9 (original), 16:10, 3:2, 4:3 and 19.5:9 – the 3D camera shows more at the top and bottom
   instead of black bars ("Vert+", like the 3:2 CWCheat)
 - **Two players on one PC** in free play: player 2 takes over the computer opponent, or plays at your side
@@ -29,7 +29,7 @@ emulator is running.
 ## Requirements
 
 - Windows 10 or 11, 64-bit
-- A graphics card with Direct3D 11 (any GPU from the last decade, including integrated ones)
+- A graphics card with Vulkan and a current driver. Without Vulkan only the slow software renderer works
 - About 2.3 GB of free disk space during installation (1.7 GB afterwards), 4 GB RAM
 - An image of **your own** *Everybody's Tennis* UMD, European version **UCES01420**, as `.iso` or `.chd`.
   You can dump your UMD with a PSP running custom firmware. The North American *Hot Shots Tennis: Get a
@@ -51,7 +51,7 @@ saves and settings are kept.
 The setup can also run silently:
 
 ```powershell
-EverybodysTennisRecomp-Setup-0.3.exe /S /iso="D:\Games\Everybodys Tennis.iso" /lang=en
+EverybodysTennisRecomp-Setup-0.4.exe /S /iso="D:\Games\Everybodys Tennis.iso" /lang=en
 ```
 
 Options: `/target=windows|android|both`, `/apkdir=<folder>` (Android app), `/dir=<folder>`, `/nodesktop`, `/nostartmenu`, `/importsave` (import the PPSSPP save).
@@ -100,14 +100,15 @@ controller all work.
 | Setting | |
 |---|---|
 | Player 2 in Free Play | Off, As opponent, Doubles: as partner |
-| Renderer | Graphics card (Direct3D 11 or Vulkan) or Software (after a restart) |
+| Renderer | Vulkan or Software (after a restart) |
 | Internal resolution | 1x (480×272) up to 8x (3840×2176); up to 4x with the software renderer |
 | Picture filter, Scaling | Sharp or smooth; keep aspect, integer steps or stretched |
 | Picture format | 16:9, 16:10, 3:2, 4:3, 19.5:9 |
 | Anti-aliasing (MSAA, FXAA), Anisotropic filtering | Smoother edges; sharper surfaces seen at an angle (graphics card only) |
 | Controls (tab) | Choose player 1 or 2: device (automatic, keyboard, a certain controller), keys and controller buttons for each player |
-| Generated pictures | Computes pictures in between (2x, 4x or 8x) up to a target of 60, 120, 240 pictures per second or no limit. Needs your own `Lossless.dll` (the program Lossless Scaling); it is not included |
-| Colour (tab) | Brightness, contrast, saturation, glow; HDR output for HDR screens (graphics card only) |
+| Graphics driver (Android) | Import a Turnip driver as a zip file (only phones with Adreno graphics). If it does not work, the phone's own driver is used. If the picture has errors, try the drawing method *Direct*; there is also a switch against flicker. No driver is included |
+| Generated pictures | Computes pictures in between (2x, 4x or 8x) up to a target of 60, 120, 240 pictures per second or no limit. Needs your own `Lossless.dll` (the program Lossless Scaling); it is not included. The first start takes a few seconds longer. On Android, choose the file in the settings of the app |
+| Colour (tab) | Brightness, contrast, saturation, glow; HDR output for HDR screens (graphics card only; on Android the screen needs HDR10) |
 | Smooth 2D pictures | Smoother edges for menu pictures, from 2x resolution (graphics card only) |
 | Sharp text | Sharper edges for the game's text, from 2x resolution (graphics card only) |
 | VSync | Waits for the screen with every picture (graphics card only) |
@@ -172,7 +173,7 @@ be imported.
 - `runtime/` implements the PSP operating system at a high level: threads as fibers, kernel objects,
   file system (reading the ISO directly), savedata (with PSP save encryption), audio (SAS, ATRAC3 through
   FFmpeg), videos (PSMF), fonts (PGF), the graphics engine (vertex processing on the CPU, rasterisation with
-  Direct3D 11 or in software), input and the settings menu.
+  Vulkan or in software), input and the settings menu.
 - `installer/` is the setup: ISO/CHD reading, decryption of the encrypted `EBOOT.BIN`
   (KIRK command 1, AES via Windows BCrypt), the wizard, and the uninstaller.
 
@@ -197,7 +198,7 @@ Building the release setup (needs a finished build and a toolchain that also con
 `python\`):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Version 0.3
+powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Version 0.4
 ```
 
 Building the release setup additionally needs (for Android) JDK 17, the Android SDK with NDK, and the FFmpeg 8.1 Android jars of
@@ -207,7 +208,7 @@ Building the release setup additionally needs (for Android) JDK 17, the Android 
 powershell -ExecutionPolicy Bypass -File android\native\build.ps1
 ```
 
-`release.ps1` writes `dist\EverybodysTennisRecomp-Setup-0.3.exe` and `dist\SHA256SUMS.txt`. The setup contains
+`release.ps1` writes `dist\EverybodysTennisRecomp-Setup-0.4.exe` and `dist\SHA256SUMS.txt`. The setup contains
 the prebuilt runtime, the recompiler, a trimmed compiler and Python – but no game code or data. The
 folders `game\`, `generated\`, `bin\` and `build\` contain material derived from the game and must never
 be published.

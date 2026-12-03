@@ -24,7 +24,6 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
-#include <wincodec.h>
 #include "disc.h"
 #include "payload.h"
 
@@ -284,72 +283,7 @@ static int check_iso(const wchar_t *path, wchar_t *msg, int n, uint8_t **elf_out
     return 1;
 }
 
-// ---------------------------------------------------------------- the game icon (from the disc's ICON0.PNG)
-
-// letterboxes the 144x80 picture into a square 256x256 PNG
-static uint8_t *square_icon_png(const uint8_t *png, uint32_t n, uint32_t *out_n) {
-    IWICImagingFactory *fac = NULL;
-    IWICStream *st = NULL;
-    IWICBitmapDecoder *dec = NULL;
-    IWICBitmapFrameDecode *fr = NULL;
-    IWICFormatConverter *conv = NULL;
-    IWICBitmapScaler *sc = NULL;
-    IWICBitmap *bmp = NULL;
-    IStream *mem = NULL;
-    IWICBitmapEncoder *enc = NULL;
-    IWICBitmapFrameEncode *fe = NULL;
-    uint8_t *out = NULL, *pix = NULL;
-    const int S = 256;
-    if (FAILED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)&fac))) goto done;
-    if (FAILED(IWICImagingFactory_CreateStream(fac, &st)) || FAILED(IWICStream_InitializeFromMemory(st, (BYTE *)png, n))) goto done;
-    if (FAILED(IWICImagingFactory_CreateDecoderFromStream(fac, (IStream *)st, NULL, WICDecodeMetadataCacheOnDemand, &dec))) goto done;
-    if (FAILED(IWICBitmapDecoder_GetFrame(dec, 0, &fr))) goto done;
-    if (FAILED(IWICImagingFactory_CreateFormatConverter(fac, &conv)) ||
-        FAILED(IWICFormatConverter_Initialize(conv, (IWICBitmapSource *)fr, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, NULL, 0,
-                                              WICBitmapPaletteTypeCustom))) goto done;
-    UINT w, h;
-    IWICFormatConverter_GetSize(conv, &w, &h);
-    if (!w || !h) goto done;
-    UINT sw = S, sh = S;
-    if (w >= h) sh = h * S / w; else sw = w * S / h;
-    if (FAILED(IWICImagingFactory_CreateBitmapScaler(fac, &sc)) ||
-        FAILED(IWICBitmapScaler_Initialize(sc, (IWICBitmapSource *)conv, sw, sh, WICBitmapInterpolationModeFant))) goto done;
-    pix = calloc((size_t)S * S, 4);
-    WICRect rc = { 0, 0, (INT)sw, (INT)sh };
-    if (!pix || FAILED(IWICBitmapScaler_CopyPixels(sc, &rc, S * 4, S * S * 4 - ((S - sh) / 2 * S + (S - sw) / 2) * 4,
-                                                   pix + ((S - sh) / 2 * S + (S - sw) / 2) * 4))) goto done;
-    if (FAILED(IWICImagingFactory_CreateBitmapFromMemory(fac, S, S, &GUID_WICPixelFormat32bppBGRA, S * 4, S * S * 4, pix, &bmp))) goto done;
-    if (FAILED(CreateStreamOnHGlobal(NULL, TRUE, &mem))) goto done;
-    if (FAILED(IWICImagingFactory_CreateEncoder(fac, &GUID_ContainerFormatPng, NULL, &enc)) ||
-        FAILED(IWICBitmapEncoder_Initialize(enc, mem, WICBitmapEncoderNoCache)) ||
-        FAILED(IWICBitmapEncoder_CreateNewFrame(enc, &fe, NULL)) || FAILED(IWICBitmapFrameEncode_Initialize(fe, NULL))) goto done;
-    WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
-    IWICBitmapFrameEncode_SetSize(fe, S, S);
-    IWICBitmapFrameEncode_SetPixelFormat(fe, &fmt);
-    if (FAILED(IWICBitmapFrameEncode_WriteSource(fe, (IWICBitmapSource *)bmp, NULL)) || FAILED(IWICBitmapFrameEncode_Commit(fe)) ||
-        FAILED(IWICBitmapEncoder_Commit(enc))) goto done;
-    STATSTG stat;
-    HGLOBAL hg;
-    if (FAILED(IStream_Stat(mem, &stat, STATFLAG_NONAME)) || FAILED(GetHGlobalFromStream(mem, &hg))) goto done;
-    *out_n = (uint32_t)stat.cbSize.QuadPart;
-    out = malloc(*out_n);
-    void *src = GlobalLock(hg);
-    if (out && src) memcpy(out, src, *out_n);
-    GlobalUnlock(hg);
-done:
-    if (fe) IWICBitmapFrameEncode_Release(fe);
-    if (enc) IWICBitmapEncoder_Release(enc);
-    if (mem) IStream_Release(mem);
-    if (bmp) IWICBitmap_Release(bmp);
-    if (sc) IWICBitmapScaler_Release(sc);
-    if (conv) IWICFormatConverter_Release(conv);
-    if (fr) IWICBitmapFrameDecode_Release(fr);
-    if (dec) IWICBitmapDecoder_Release(dec);
-    if (st) IWICStream_Release(st);
-    if (fac) IWICImagingFactory_Release(fac);
-    free(pix);
-    return out;
-}
+// ---------------------------------------------------------------- icon and manifest of the game
 
 static const char g_game_manifest[] =
     "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
@@ -363,26 +297,29 @@ static const char g_game_manifest[] =
     "  </windowsSettings></application>\n"
     "</assembly>\n";
 
-// gives the compiled program the game's icon and a manifest (UTF-8 paths)
-static void add_resources(const wchar_t *exe, const wchar_t *iso) {
+// copies an icon picture of the setup; the group (a list of pictures) keeps its ids
+static const void *own_resource(const wchar_t *type, int id, DWORD *n) {
+    HRSRC r = FindResourceW(NULL, MAKEINTRESOURCEW(id), type);
+    HGLOBAL g = r ? LoadResource(NULL, r) : NULL;
+    *n = r ? SizeofResource(NULL, r) : 0;
+    return g ? LockResource(g) : NULL;
+}
+// gives the compiled program the setup's icon and a manifest (UTF-8 paths)
+static void add_resources(const wchar_t *exe) {
     HANDLE u = BeginUpdateResourceW(exe, FALSE);
     if (!u) { logw(L"BeginUpdateResource failed (%lu)", GetLastError()); return; }
-    UpdateResourceW(u, RT_MANIFEST, MAKEINTRESOURCEW(1), MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL), (void *)g_game_manifest,
-                    sizeof(g_game_manifest) - 1);
-    uint32_t n = 0, pn = 0;
-    uint8_t *icon0 = iso ? iso_read_file(iso, "PSP_GAME/ICON0.PNG", &n) : NULL;
-    uint8_t *png = icon0 ? square_icon_png(icon0, n, &pn) : NULL;
-    if (png) {
-        UpdateResourceW(u, RT_ICON, MAKEINTRESOURCEW(1), MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL), png, pn);
-        uint8_t grp[20] = { 0, 0, 1, 0, 1, 0,  // header: reserved, type 1 (icon), 1 entry
-                            0, 0, 0, 0, 1, 0, 32, 0 };  // 256x256 (0 = 256), no palette, 1 plane, 32 bpp
-        memcpy(grp + 14, &pn, 4);
-        grp[18] = 1; grp[19] = 0;  // resource id 1
-        UpdateResourceW(u, RT_GROUP_ICON, MAKEINTRESOURCEW(1), MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL), grp, sizeof(grp));
-    } else logw(L"no icon (ICON0.PNG %u bytes)", n);
+    const WORD lang = MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL);
+    UpdateResourceW(u, RT_MANIFEST, MAKEINTRESOURCEW(1), lang, (void *)g_game_manifest, sizeof(g_game_manifest) - 1);
+    DWORD n, pn;
+    const uint8_t *grp = own_resource((const wchar_t *)RT_GROUP_ICON, 1, &n);
+    for (int i = 0; grp && i < grp[4] && 6 + i * 14 + 14 <= (int)n; i++) {
+        int id = grp[6 + i * 14 + 12] | grp[6 + i * 14 + 13] << 8;
+        const void *pic = own_resource((const wchar_t *)RT_ICON, id, &pn);
+        if (pic) UpdateResourceW(u, RT_ICON, MAKEINTRESOURCEW(id), lang, (void *)pic, pn);
+    }
+    if (grp) UpdateResourceW(u, RT_GROUP_ICON, MAKEINTRESOURCEW(1), lang, (void *)grp, n);
+    else logw(L"no icon");
     if (!EndUpdateResourceW(u, FALSE)) logw(L"EndUpdateResource failed (%lu)", GetLastError());
-    free(png);
-    free(icon0);
 }
 
 // ---------------------------------------------------------------- running the tools
@@ -646,7 +583,7 @@ static int link_program(int android, const wchar_t *out) {
         swprintf(cmd + n, cap - (size_t)n, L" android\\lib\\libtennis.so android\\lib\\libm.so android\\lib\\libdl.so android\\lib\\libc.so "
                  L"android\\lib\\libclang_rt.builtins-aarch64-android.a android\\lib\\crtend_so.o");
     else swprintf(cmd + n, cap - (size_t)n,
-             L" \"%ls\\sdk\\lib\\libtennisrt.a\" -luser32 -lgdi32 -lwinmm -lmsimg32 -ld3d11 -ldxguid -lsetupapi -lhid -lbcrypt -lgdiplus -lcomdlg32 "
+             L" \"%ls\\sdk\\lib\\libtennisrt.a\" -luser32 -lgdi32 -lwinmm -lmsimg32 -ldxguid -lsetupapi -lhid -lbcrypt -lgdiplus -lcomdlg32 "
              L"-Wl,--stack,16777216",
              g_work);
     int r = run_tool(cmd, g_work);
@@ -786,7 +723,7 @@ static int do_install(void) {
     progress(89);
     swprintf(q, MAX_PATH, L"%ls\\" GAME_EXE L".new", g_dir);
     if (!link_program(0, q)) return 0;
-    add_resources(q, iso);
+    add_resources(q);
     swprintf(p, MAX_PATH, L"%ls\\" GAME_EXE, g_dir);
     if (!MoveFileExW(q, p, MOVEFILE_REPLACE_EXISTING)) return fail(T(S_ST_LINK), T(S_ERR_WRITE));
     progress(92);
@@ -846,6 +783,8 @@ static int do_install(void) {
     if (g_desktop && lnk[0]) make_shortcut(lnk, p, g_dir);
     shortcut_path(&FOLDERID_Programs, lnk);
     if (g_startmenu && lnk[0]) make_shortcut(lnk, p, g_dir);
+    SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, p, NULL);  // an older version had another icon: Windows reads it anew
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL);
     HKEY k;
     if (!RegCreateKeyExW(HKEY_CURRENT_USER, APP_KEY, 0, NULL, 0, KEY_WRITE, NULL, &k, NULL)) {
         wchar_t v[MAX_PATH + 16];
@@ -902,7 +841,7 @@ static int uninstall(int keep, int silent) {
     if (lnk[0]) DeleteFileW(lnk);
     RegDeleteKeyW(HKEY_CURRENT_USER, APP_KEY);
     // the program files; saves (memstick) and tennis.ini only when asked
-    const wchar_t *files[] = { GAME_EXE, L"tennis.log", L"README.md", L"README.de.md", L"LICENSE.txt", L"THIRD-PARTY-NOTICES.md",
+    const wchar_t *files[] = { GAME_EXE, L"tennis.log", L"shaders.cache", L"README.md", L"README.de.md", L"LICENSE.txt", L"THIRD-PARTY-NOTICES.md",
                                L"avcodec-62.dll", L"avutil-60.dll", L"swresample-6.dll", NULL };
     for (int i = 0; files[i]; i++) { swprintf(p, MAX_PATH, L"%ls\\%ls", dir, files[i]); DeleteFileW(p); }
     const wchar_t *dirs[] = { L"data", L"licenses", L"shots", NULL };

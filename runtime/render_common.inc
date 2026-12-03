@@ -1,6 +1,6 @@
-// Shared by the graphics card backends (render_gpu.inc: Direct3D 11, render_vk.inc: Vulkan)
+// Parts of the graphics card backend (render_vk.inc) that do not depend on Vulkan
 
-int g_gpu;                      // 0 software, 1 Direct3D 11, 2 Vulkan
+int g_gpu;                      // 0 software, 1 Vulkan
 static int g_gpu_res = 1, g_gpu_res_req = 1;
 static uint64_t g_gpu_frame, g_flush_id;
 

@@ -17,8 +17,8 @@ android {
         applicationId = "de.tennisrecomp.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.3"
+        versionCode = 2
+        versionName = "0.4"
         if (basis) ndk { abiFilters += "arm64-v8a" }
     }
 

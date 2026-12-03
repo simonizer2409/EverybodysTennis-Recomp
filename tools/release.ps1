@@ -13,7 +13,7 @@
 # Needs: a finished dev build (tools\build.ps1: generated\, build\ and game\EBOOT.elf) and the llvm-mingw
 # toolchain on PATH (the same one CMake uses; it also contains CPython 3.12 under python\). For Android: JDK 17,
 # Android SDK + NDK and a finished android\native\build.ps1.
-param([string]$Version = "0.3", [string]$Toolchain = "")
+param([string]$Version = "0.4", [string]$Toolchain = "")
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
@@ -59,7 +59,7 @@ Copy-Item runtime\cpu.h, runtime\hle.h "$stage\sdk\include\"
 
 # ---------------------------------------------------------------- 2. which toolchain files are needed
 Write-Host "== toolchain subset"
-$libs = @('user32', 'gdi32', 'winmm', 'msimg32', 'd3d11', 'dxguid', 'setupapi', 'hid', 'bcrypt', 'gdiplus', 'comdlg32') | ForEach-Object { "-l$_" }
+$libs = @('user32', 'gdi32', 'winmm', 'msimg32', 'dxguid', 'setupapi', 'hid', 'bcrypt', 'gdiplus', 'comdlg32') | ForEach-Object { "-l$_" }
 $genobj = foreach ($c in Get-ChildItem generated -Filter *.c) { "build\CMakeFiles\tennis.dir\generated\$($c.Name).obj" }
 $ErrorActionPreference = 'Continue'  # the verbose link writes to stderr (an error in Windows PowerShell 5.1)
 $link = & $clang -mwindows -o "$rel\linktest.exe" @genobj "$stage\sdk\lib\libtennisrt.a" @libs '-Wl,--stack,16777216' '-Wl,--verbose' 2>&1 |
@@ -189,7 +189,7 @@ Write-Host "== setup"
 Invoke-Native (Join-Path $tc 'bin\x86_64-w64-mingw32-windres.exe') @('-I', 'installer', '-I', $rel, '-O', 'coff', '-i', 'installer\setup.rc', '-o', "$rel\setup.res")
 $sflags = @('-O2', '-municode', '-mwindows', '-D_WIN32_WINNT=0x0A00', "-I$rel")  # version from $rel\version.h
 Invoke-Native $clang ($sflags + @('-o', "$rel\setup_stub.exe", 'installer\setup.c', 'installer\disc.c', 'installer\payload.c', "$rel\setup.res",
-    '-lbcrypt', '-lcomctl32', '-lole32', '-luuid', '-lshell32', '-lcomdlg32', '-lwindowscodecs', '-ladvapi32', '-lcabinet'))
+    '-lbcrypt', '-lcomctl32', '-lole32', '-luuid', '-lshell32', '-lcomdlg32', '-ladvapi32', '-lcabinet'))
 Invoke-Native $clang @('-O2', '-municode', '-D_WIN32_WINNT=0x0A00', '-o', "$rel\pack.exe", 'installer\pack.c', '-lcabinet')
 # the self-test must not leave compiled Python files behind (they hold the local folder path)
 Get-ChildItem "$stage" -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force

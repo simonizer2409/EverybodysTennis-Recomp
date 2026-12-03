@@ -42,6 +42,9 @@ class LauncherVm(app: Application) : AndroidViewModel(app) {
     private val msg = Channel<String>(Channel.BUFFERED)
     val messages = msg.receiveAsFlow()
 
+    /** folder and name */
+    var drivers by mutableStateOf<List<Pair<String, String>>>(emptyList()); private set
+
     private val saveDir get() = File(root, "memstick/PSP/SAVEDATA")
 
     init { prepare(); refresh() }
@@ -54,6 +57,15 @@ class LauncherVm(app: Application) : AndroidViewModel(app) {
     }
 
     fun refresh() {
+        listDrivers()
+        val trial = Files.driverTrial(getApplication())
+        if (trial.exists() && System.currentTimeMillis() - trial.lastModified() > 2000) {  // the game ended before its first picture
+            trial.delete()
+            if (str("video", "driver", "").isNotEmpty()) {
+                put("video", "driver", "")
+                say(tr("Der importierte Treiber ist abgestürzt. Jetzt ist wieder der Treiber des Handys eingestellt.", "The imported driver crashed. The phone's own driver is set again."))
+            }
+        }
         isoName = isoUri()?.let { nameOf(it) } ?: File(root, "data/disc.iso").takeIf { it.canRead() }?.name
         saves = saveDir.listFiles { f -> f.isDirectory && f.name.startsWith("UCES01420") }?.map { it.name }?.sorted() ?: emptyList()
     }
@@ -119,6 +131,93 @@ class LauncherVm(app: Application) : AndroidViewModel(app) {
             p += len
         }
         return bad
+    }
+
+    // ---------------------------------------------------------------- generated pictures
+    var dll by mutableStateOf(Files.dll(app).exists()); private set
+    val hdr = Files.hdrNits(app) > 0f
+
+    /** Copies the user's Lossless.dll to the app's own folder. */
+    fun chooseDll(u: Uri) = job {
+        val f = Files.dll(getApplication())
+        val tmp = File(f.path + ".tmp")
+        getApplication<Application>().contentResolver.openInputStream(u)!!.use { i -> tmp.outputStream().use { i.copyTo(it) } }
+        val ok = tmp.length() in 100_000..256_000_000 && tmp.inputStream().use { it.read() == 'M'.code && it.read() == 'Z'.code }
+        if (!ok) { tmp.delete(); return@job tr("Das ist keine Lossless.dll.", "This is not Lossless.dll.") }
+        tmp.renameTo(f)
+        withContext(Dispatchers.Main) { dll = true; if (int("framegen", "on", 0) == 0) put("framegen", "on", 1) }
+        tr("Lossless.dll übernommen", "Lossless.dll added")
+    }
+
+    // ---------------------------------------------------------------- Vulkan drivers (Turnip)
+    private fun listDrivers() {
+        val c = getApplication<Application>()
+        drivers = (Files.drivers(c).listFiles() ?: emptyArray()).filter { Files.driver(c, it.name) != null }
+            .map { d -> d.name to (try { File(d, "name.txt").readText() } catch (_: Exception) { d.name }) }.sortedBy { it.second.lowercase() }
+    }
+
+    /** A zip with one library for this phone and, if there, meta.json (as for other emulators). */
+    fun importDriver(u: Uri) = job {
+        val c = getApplication<Application>()
+        val tmp = File(Files.drivers(c), ".new").apply { deleteRecursively(); mkdirs() }
+        try {
+            var meta = ""
+            var total = 0L
+            val libs = mutableListOf<File>()
+            c.contentResolver.openInputStream(u)!!.use { s ->
+                ZipInputStream(s).use { z ->
+                    while (true) {
+                        val e = z.nextEntry ?: break
+                        val n = e.name.replace('\\', '/').substringAfterLast('/')
+                        if (e.isDirectory) continue
+                        if (n == "meta.json") { val b = z.readNBytesMax(65536); meta = String(b) }
+                        else if (n.endsWith(".so") && Regex("[A-Za-z0-9._+-]+").matches(n) && libs.size < 20) {
+                            val f = File(tmp, n)
+                            f.outputStream().use { o ->
+                                val b = ByteArray(65536)
+                                while (true) { val k = z.read(b); if (k < 0) break; total += k; require(total < 200_000_000) { tr("Die Datei ist zu groß.", "The file is too large.") }; o.write(b, 0, k) }
+                            }
+                            if (f !in libs) libs += f
+                        }
+                    }
+                }
+            }
+            val j = try { if (meta.isNotEmpty()) org.json.JSONObject(meta) else null } catch (_: Exception) { null }
+            val want = j?.optString("libraryName").orEmpty().substringAfterLast('/')
+            val lib = libs.firstOrNull { it.name == want } ?: libs.filter { it.name.startsWith("vulkan.") || it.name.startsWith("libvulkan") }.maxByOrNull { it.length() }
+                ?: return@job tr("In dieser ZIP-Datei ist kein Vulkan-Treiber.", "There is no Vulkan driver in this zip file.")
+            if (!forThisPhone(lib)) return@job tr("Dieser Treiber ist nicht für diesen Prozessor.", "This driver is not for this processor.")
+            val min = j?.optInt("minApi", 0) ?: 0
+            if (min > android.os.Build.VERSION.SDK_INT) return@job tr("Dieser Treiber braucht ein neueres Android.", "This driver needs a newer Android.")
+            val name = (j?.optString("name").orEmpty().ifEmpty { nameOf(u).removeSuffix(".zip") } +
+                j?.optString("driverVersion").orEmpty().let { v -> if (v.isEmpty()) "" else " ($v)" }).filter { it >= ' ' }.take(60)
+            libs.forEach { it.setReadOnly() }
+            File(tmp, "library.txt").writeText(lib.name)
+            File(tmp, "name.txt").writeText(name)
+            val id = "d" + stamp()
+            if (!tmp.renameTo(File(Files.drivers(c), id))) return@job tr("Das hat nicht geklappt.", "That did not work.")
+            withContext(Dispatchers.Main) { put("video", "driver", id) }
+            tr("Treiber importiert: ", "Driver imported: ") + name
+        } finally { tmp.deleteRecursively() }
+    }
+    private fun ZipInputStream.readNBytesMax(max: Int): ByteArray {
+        val o = java.io.ByteArrayOutputStream(); val b = ByteArray(4096)
+        while (o.size() < max) { val k = read(b); if (k < 0) break; o.write(b, 0, k) }
+        return o.toByteArray()
+    }
+    /** a 64-bit library for the processor this app runs on */
+    private fun forThisPhone(f: File): Boolean {
+        val h = ByteArray(20)
+        if (f.inputStream().use { it.read(h) } < 20 || h[0] != 0x7F.toByte() || h[1] != 'E'.code.toByte() || h[4] != 2.toByte()) return false
+        val m = (h[18].toInt() and 255) or ((h[19].toInt() and 255) shl 8)
+        return m == when (android.os.Build.SUPPORTED_64_BIT_ABIS.firstOrNull()) { "x86_64" -> 62; else -> 183 }
+    }
+    fun removeDriver() {
+        val c = getApplication<Application>()
+        Files.driver(c, str("video", "driver", ""))?.parentFile?.deleteRecursively()
+        put("video", "driver", "")
+        listDrivers()
+        say(tr("Treiber entfernt", "Driver removed"))
     }
 
     // ---------------------------------------------------------------- saves

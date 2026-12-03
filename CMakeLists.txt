@@ -18,7 +18,7 @@ target_compile_definitions(tennis PRIVATE _CRT_SECURE_NO_WARNINGS _USE_MATH_DEFI
 target_compile_options(tennis PRIVATE "$<$<COMPILE_LANGUAGE:C>:-O2;-fno-strict-aliasing;-Wno-unused-label;-Wno-unused-variable;-Wno-unreachable-code;-Wno-parentheses-equality;-Wno-tautological-compare;-Wno-unused-but-set-variable>")
 # renderer: line tables so --profile samples can be resolved to source lines
 set_source_files_properties(runtime/render.c PROPERTIES COMPILE_OPTIONS "-gline-tables-only")
-target_link_libraries(tennis PRIVATE user32 gdi32 winmm msimg32 d3d11 dxguid setupapi hid bcrypt gdiplus comdlg32)
+target_link_libraries(tennis PRIVATE user32 gdi32 winmm msimg32 dxguid setupapi hid bcrypt gdiplus comdlg32)
 set_target_properties(tennis PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/bin)
 if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
   target_link_options(tennis PRIVATE -mwindows -Wl,--stack,16777216)  # -mwindows: no console window

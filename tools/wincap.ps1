@@ -1,4 +1,4 @@
-# Captures the game window (also Direct3D content) after the given delays, for checking test runs.
+# Captures the game window (also Vulkan content) after the given delays, for checking test runs.
 param([Parameter(Mandatory = $true)][int[]]$At, [Parameter(Mandatory = $true)][string]$Out)
 Add-Type -AssemblyName System.Drawing
 Add-Type @"

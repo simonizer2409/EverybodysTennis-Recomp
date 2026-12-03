@@ -30,7 +30,7 @@ Besonderheiten:
 | Threads, Semaphoren, Events, Mutex, Callbacks, VBlank-Interrupts | fertig (Fibers, `runtime/kernel.c`) |
 | Dateisystem | ISO direkt (Dateien, LBN, Roh-Sektoren `umd1:`), Memory Stick → `bin\memstick` |
 | Spielstände | fertig: Laden, Speichern, Löschen, Größenabfrage (`runtime/savedata.c`); Import echter PSP-/PPSSPP-Spielstände (siehe unten) |
-| Grafik (GE) | Eckpunkte (Transform, Licht, Skinning, Clipping) auf dem Prozessor; Pixel wahlweise auf der **Grafikkarte (Direct3D 11, Standard)** oder im Software-Renderer (Texturen mit Swizzle, CLUT, DXT, Blending, Tiefe, parallel auf mehreren Kernen) |
+| Grafik (GE) | Eckpunkte (Transform, Licht, Skinning, Clipping) auf dem Prozessor; Pixel wahlweise auf der **Grafikkarte (Vulkan, Standard)** oder im Software-Renderer (Texturen mit Swizzle, CLUT, DXT, Blending, Tiefe, parallel auf mehreren Kernen) |
 | Interne Auflösung | 1x–8x; mit der Grafikkarte laufen auch 8x (3840×2176, 4K) im Match mit voller Geschwindigkeit |
 | Schrift (sceLibFont) | echte PSP-Schriften im PGF-Format, gezeichnet wie auf der PSP (`runtime/font.c`): die eigene Schrift des Spiels und die Firmware-Schrift Nr. 9 (`ltn8.pgf`) aus `bin\data\font` oder einer PPSSPP-Installation (`assets\flash0\font`); ohne diese Datei Segoe UI in Nenngröße |
 | Eingabe | Tastatur, XInput-Controller, DualSense/DualSense Edge/DualShock 4 direkt über HID (`runtime/pad.c`) |
@@ -67,7 +67,7 @@ Esc/B geht zurück. Das Menü steht in `runtime\menu.inc` (GDI+, eigenes Design 
 | Eintrag | Wirkung |
 |---|---|
 | Spieler 2 im Freien Spiel | Aus, Als Gegner, Doppel: als Partner (siehe „Zu zweit an einem PC“) |
-| Renderer | Grafikkarte (Direct3D 11) oder Software, wirkt nach einem Neustart |
+| Renderer | Vulkan oder Software, wirkt nach einem Neustart |
 | Interne Auflösung | 1x (480×272) bis 8x (3840×2176, 4K) mit der Grafikkarte, bis 4x mit dem Software-Renderer; wird sofort umgeschaltet |
 | Bildfilter | Scharf (Pixel) oder Weich (Flächenfilter beim Skalieren) |
 | Skalierung | Seitenrichtig, Ganzzahlig (scharfe Pixel ohne Verzerrung) oder Gestreckt |
@@ -176,7 +176,9 @@ verschlüsseln, gibt es noch nicht.
 
 ### Grafikkarten-Renderer (Standard)
 
-`runtime/render_gpu.inc`. Der Prozessor berechnet weiter die Eckpunkte, die Grafikkarte zeichnet die
+`runtime/render_vk.inc` (Windows und Android, Windows-Teil in `vk_win.inc`). Zwischenbilder: `framegen.inc`;
+`vk_driver.inc` lädt auf Android einen importierten Treiber (Turnip) und zeigt dessen Bilder an;
+die Shader aus der Lossless.dll des Nutzers übersetzt `dxbc.inc` beim Start nach SPIR-V. Der Prozessor berechnet weiter die Eckpunkte, die Grafikkarte zeichnet die
 Dreiecke. Jeder Bildpuffer, in den das Spiel zeichnet, bekommt auf der Grafikkarte ein Renderziel in
 N-facher Größe, jeder Tiefenpuffer eine passende Tiefentextur. PSP-Texturen werden einmal dekodiert und
 zwischengespeichert. Ob sich ihr Inhalt geändert hat, wird einmal pro Bild per Prüfsumme kontrolliert.
@@ -185,7 +187,7 @@ also in voller Auflösung. Bildteile, die der Prozessor direkt in den Grafikspei
 Kopien), werden erkannt und hochgeladen. Zurück in den PSP-Speicher kopiert wird nur, wenn der
 Prozessor die Pixel wirklich braucht, etwa bei einer Kopie aus einem Bildpuffer.
 
-Bekannte Grenzen: Blend-Modi, die Direct3D nicht kennt (doppelte Ziel-Alpha, Betrag der Differenz),
+Bekannte Grenzen: Blend-Modi, die die Grafikkarte nicht kennt (doppelte Ziel-Alpha, Betrag der Differenz),
 werden angenähert. Wo zwei Bilder aneinanderstoßen, kann die Filterung bei höherer Auflösung feine
 Linien erzeugen, etwa im Hintergrund des Startbildschirms. Liest das Spiel einen Bildpuffer mit dem
 Prozessor aus, ohne ihn zu kopieren, sieht es einen veralteten Stand. In den Tests ist das nicht vorgekommen.
@@ -240,7 +242,7 @@ Probelauf) und prüft die Teilmenge am Ende mit einem Testlauf. Spielcode oder -
 
 Das Setup prüft Disc-Kennung und SHA-256 des entschlüsselten Programms, ruft `recomp.py` auf, kompiliert die
 erzeugten Dateien parallel (Anzahl nach Kernen und freiem Speicher), linkt gegen die Laufzeit, gibt dem
-Programm per `UpdateResource` das Spielsymbol (aus `ICON0.PNG`) und ein Manifest (UTF-8-Codepage für Pfade
+Programm per `UpdateResource` das Tennisball-Symbol des Setups und ein Manifest (UTF-8-Codepage für Pfade
 mit Umlauten), legt `data\disc.iso` als Hardlink oder Kopie an und richtet Verknüpfungen, den Eintrag unter
 „Installierte Apps“ und `Uninstall.exe` ein (das Setup-Programm ohne angehängte Daten).
 
@@ -261,7 +263,7 @@ tools/nid_from_ppsspp.py  Namen der Systemfunktionen aus der lokalen PPSSPP-Inst
 tools/release.ps1     baut das Release-Setup
 installer/            Setup: disc.c (ISO, PARAM.SFO, EBOOT-Entschlüsselung), setup.c (Assistent, Deinstallation), pack.c, payload.c
 generated/            erzeugter C-Code (nicht von Hand ändern) + image.bin
-runtime/              Laufzeit: core, kernel, mem, io, savedata, ge+render (+ render_gpu.inc), vfpu, font, gfx, misc, platform_win
+runtime/              Laufzeit: core, kernel, mem, io, savedata, ge+render (+ render_vk.inc, framegen.inc), vfpu, font, gfx, misc, platform_win
 bin/                  tennis.exe, data\ (image.bin, disc.iso als Hardlink), memstick\, Log
 ```
 

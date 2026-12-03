@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Image
@@ -167,19 +168,60 @@ private fun LazyListScope.picture(vm: LauncherVm) {
     item { Group { Pick(vm, tr("Kantenglättung (MSAA)", "Anti-aliasing (MSAA)"), tr("Glattere Kanten an 3D-Figuren", "Smoother edges of 3D shapes"), "video", "msaa", 1, listOf(tr("Aus", "Off"), "2x", "4x", "8x")) } }
     item { Group { Toggle(vm, "FXAA", tr("Glättet Kanten im fertigen Bild, kostet wenig", "Smooths edges of the finished picture, cheap"), "video", "fxaa", 0) } }
     item { Group(last = true) { Pick(vm, tr("Anisotrope Filterung", "Anisotropic filtering"), tr("Schärfere schräg gesehene Flächen", "Sharper surfaces seen at an angle"), "video", "anisotropic", 2, listOf(tr("Aus", "Off"), "2x", "4x", "8x", "16x")) } }
+    item { Header(tr("Grafiktreiber", "Graphics driver")) }
+    item { DriverRows(vm) }
+    item { Header(tr("Zwischenbilder", "Generated pictures")) }
+    item { DllRow(vm) }
+    item { Group { Pick(vm, tr("Zwischenbilder (LSFG)", "Generated pictures (LSFG)"), tr("Macht Bewegungen flüssiger. Braucht Vulkan und ein starkes Handy", "Smoother motion. Needs Vulkan and a fast phone"), "framegen", "on", 0, listOf(tr("Aus", "Off"), "2x", "4x", "8x")) } }
+    item { Group(last = true) { Pick(vm, tr("Ziel", "Target"), tr("Höchstens so viele Bilder wie der Bildschirm zeigt", "At most as many pictures as the screen shows"), "framegen", "limit", 0, listOf("60 fps", "120 fps", "240 fps", "Max.")) } }
+    item { Header("HDR") }
+    item { Group(true, !vm.hdr) { Toggle(vm, tr("HDR-Ausgabe", "HDR output"), if (vm.hdr) tr("Hellere Lichter. Braucht Vulkan", "Brighter lights. Needs Vulkan") else tr("Dieser Bildschirm kann kein HDR10", "This screen has no HDR10"), "color", "hdr", 0) } }
+    if (vm.hdr) {
+        item { Group { Pick(vm, tr("Helligkeit von Weiß", "Brightness of white"), "", "color", "white", 0, listOf("Standard (203 Nits)", "150 Nits", "250 Nits", "300 Nits", "400 Nits"), values = listOf(0, 150, 250, 300, 400)) } }
+        item { Group { Amount(vm, tr("Kräftige Farben", "Vivid colours"), "color", "hdrcolours", 20, 0, 100) } }
+        item { Group(last = true) { Amount(vm, tr("Stärke heller Stellen", "Strength of bright areas"), "color", "hdrhighlights", 60, 0, 100) } }
+    }
     item { Header(tr("Anzeige", "Display")) }
     item { Group(first = true) { Pick(vm, tr("Bildformat", "Picture format"), tr("19,5:9 zeigt links und rechts mehr, 16:10 bis 4:3 oben und unten", "19.5:9 shows more at the sides, 16:10 to 4:3 at the top and bottom"), "video", "aspect", 0,
         listOf("16:9 (Original)", "16:10", "3:2", "4:3", "19.5:9")) } }
-    item { Group { Pick(vm, tr("Skalierung", "Scaling"), tr("Wie das Bild auf den Bildschirm passt", "How the picture fits the screen"), "video", "scaling", 0, listOf(tr("Seitenrichtig", "Keep aspect"), tr("Gestreckt", "Stretched")), values = listOf(0, 2)) } }
+    item { Group { Pick(vm, tr("Skalierung", "Scaling"), tr("Wie das Bild auf den Bildschirm passt", "How the picture fits the screen"), "video", "scaling", 0, listOf(tr("Seitenrichtig", "Keep aspect"), tr("Ganze Vielfache", "Integer steps"), tr("Gestreckt", "Stretched"))) } }
     item { Group { Pick(vm, tr("Bildfilter", "Picture filter"), "", "video", "filter", 1, listOf(tr("Scharf", "Sharp"), tr("Weich", "Smooth"), tr("Schärfen beim Vergrößern", "Sharpen when enlarging"))) } }
     item { Group { Toggle(vm, tr("Scharfe Schrift", "Sharp text"), tr("Ab 2x Auflösung", "From 2x resolution"), "video", "sharptext", 1) } }
     item { Group { Toggle(vm, tr("2D-Grafiken glätten", "Smooth 2D pictures"), tr("Ab 2x Auflösung", "From 2x resolution"), "video", "upscale2d", 1) } }
     item { Group { Toggle(vm, "VSync", tr("Kein Zerreißen des Bildes", "No tearing of the picture"), "video", "vsync", 1) } }
+    item { Group { Toggle(vm, tr("Weniger Bilder bei Überlastung", "Fewer pictures when overloaded"), tr("Das Spiel bleibt dann gleich schnell. Nur mit Vulkan", "Keeps the game at full speed. Vulkan only"), "video", "lowerwhenbehind", 1) } }
     item { Group(last = true) { Toggle(vm, tr("Bildrate anzeigen", "Show frame rate"), "", "video", "showfps", 0) } }
     item { Header(tr("Farbe", "Colour")) }
     item { Group(first = true) { Amount(vm, tr("Helligkeit", "Brightness"), "color", "brightness", 100, 50, 150) } }
     item { Group { Amount(vm, tr("Kontrast", "Contrast"), "color", "contrast", 100, 50, 150) } }
-    item { Group(last = true) { Amount(vm, tr("Sättigung", "Saturation"), "color", "saturation", 100, 0, 200) } }
+    item { Group { Amount(vm, tr("Sättigung", "Saturation"), "color", "saturation", 100, 0, 200) } }
+    item { Group(last = true) { Amount(vm, tr("Leuchten heller Stellen", "Glow of bright areas"), "color", "glow", 0, 0, 100) } }
+}
+
+@Composable
+private fun DriverRows(vm: LauncherVm) {
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) vm.importDriver(it) }
+    val own = vm.drivers.any { it.first == vm.str("video", "driver", "") }
+    Column(Modifier.widthIn(max = 840.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Group(first = true) { PickText(vm, tr("Treiber", "Driver"), "video", "driver", "", listOf("" to tr("Vom Handy", "Phone's own")) + vm.drivers) }
+        Group(last = !own) {
+            Row2(tr("Turnip-Treiber importieren", "Import a Turnip driver"), tr("ZIP-Datei, nur für Handys mit Adreno-Grafik (Snapdragon)", "Zip file, only for phones with Adreno graphics (Snapdragon)"),
+                { if (!vm.busy) pick.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }) { Icon(Icons.Rounded.FolderOpen, null, tint = MaterialTheme.colorScheme.primary) }
+        }
+        if (own) Group { Pick(vm, tr("Zeichenart", "Drawing method"), tr("Bei Bildfehlern „Direkt“ versuchen. Nur für Turnip", "Try \"Direct\" if the picture has errors. Turnip only"), "video", "driverdraw", 0, listOf(tr("Automatisch", "Automatic"), tr("Direkt", "Direct"), tr("In Kacheln", "In tiles"))) }
+        if (own) Group { Toggle(vm, tr("Hilfe gegen Flackern", "Help against flicker"), tr("Vor allem für Samsung-Handys mit Adreno 740", "Mainly for Samsung phones with Adreno 740"), "video", "driverflicker", 0) }
+        if (own) Group(last = true) { Row2(tr("Diesen Treiber entfernen", "Remove this driver"), "", { vm.removeDriver() }) { Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error) } }
+    }
+}
+
+@Composable
+private fun DllRow(vm: LauncherVm) {
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) vm.chooseDll(it) }
+    Group(first = true) {
+        Row2(tr("Lossless.dll auswählen", "Choose Lossless.dll"), if (vm.dll) tr("Vorhanden", "Found") else tr("Aus deiner Kopie von Lossless Scaling (Steam)", "From your copy of Lossless Scaling (Steam)"), { pick.launch(arrayOf("*/*")) }) {
+            Icon(if (vm.dll) Icons.Rounded.Check else Icons.Rounded.FolderOpen, null, tint = MaterialTheme.colorScheme.primary)
+        }
+    }
 }
 
 private fun LazyListScope.controls(vm: LauncherVm) {

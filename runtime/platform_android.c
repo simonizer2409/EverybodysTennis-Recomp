@@ -20,6 +20,7 @@ int g_iso_fd = -1;
 volatile int g_audio_hold;
 Settings g_cfg;
 static char g_ini[MAX_PATH];
+static float g_screen_nits;  // brightest light of the screen, 0: no HDR10
 static int g_sys_lang = 1;  // PSP language id of the phone's language
 
 int tennis_main(int argc, char **argv);
@@ -45,6 +46,14 @@ void settings_load(void) {
     g_cfg.bright = get("color", "brightness", 100, 50, 150);
     g_cfg.contrast = get("color", "contrast", 100, 50, 150);
     g_cfg.satur = get("color", "saturation", 100, 0, 200);
+    g_cfg.bloom = get("color", "glow", 0, 0, 100);
+    g_cfg.framegen = get("framegen", "on", 0, 0, 3);
+    g_cfg.fg_limit = get("framegen", "limit", 0, 0, 3);
+    g_cfg.hdr = g_screen_nits > 0 && get("color", "hdr", 0, 0, 1);
+    g_cfg.hdr_white = get("color", "white", 0, 0, 400);
+    if (g_cfg.hdr_white && g_cfg.hdr_white < 80) g_cfg.hdr_white = 80;
+    g_cfg.hdr_gamut = get("color", "hdrcolours", 20, 0, 100);
+    g_cfg.hdr_boost = get("color", "hdrhighlights", 60, 0, 100);
     g_cfg.fxaa = get("video", "fxaa", 0, 0, 1);
     g_cfg.aniso = get("video", "anisotropic", 2, 0, 4);
     g_cfg.scaling = get("video", "scaling", 0, 0, 2);
@@ -267,8 +276,6 @@ static volatile DWORD g_cover_until;
 static volatile int g_cover;
 void platform_cover(int ms) { g_cover = ms > 0; g_cover_until = GetTickCount() + (DWORD)ms; }
 void platform_notice(const char *utf8) { (void)utf8; }
-void platform_fg_tick(void) {}
-int g_fg_active, g_fg_shown, g_fg_flip, g_fg_pending;
 
 // ---------------------------------------------------------------- screen
 static pthread_mutex_t g_win_m = PTHREAD_MUTEX_INITIALIZER;
@@ -276,7 +283,7 @@ static pthread_cond_t g_win_c = PTHREAD_COND_INITIALIZER;
 static ANativeWindow *g_win;       // set by the app
 static int g_win_changed;
 static volatile int g_hold;        // the app is in the background
-volatile int g_fps;
+volatile int g_fps, g_fps_out;  // out: with generated pictures (0: none, -1: not possible)
 extern int g_res;
 
 static uint32_t *g_pixels;
@@ -328,6 +335,14 @@ int platform_pump(void) {
 }
 ANativeWindow *platform_window(void) { return g_win; }
 
+static uint32_t g_disp_fb;
+static int g_disp_stride, g_disp_fmt;
+// between two game pictures: show the next generated picture when it is due
+void platform_fg_tick(void) {
+    if (!g_gpu || !g_disp_fb || !g_win || g_hold || g_win_changed || !fg_due()) return;
+    gpu_present(g_disp_fb, g_disp_stride, g_disp_fmt, 0, 0, 0, 0, g_cfg.filter);
+}
+
 void platform_present(uint32_t fb, int stride, int fmt) {
     static uint32_t last;
     static int frames;
@@ -337,7 +352,13 @@ void platform_present(uint32_t fb, int stride, int fmt) {
     last = fb;
     DWORD now = GetTickCount();
     if (flip) frames++;
-    if (now - t0 >= 1000) { g_fps = (int)(frames * 1000u / (now - t0)); frames = 0; t0 = now; }
+    if (now - t0 >= 1000) {
+        static int shown0;
+        g_fps = (int)(frames * 1000u / (now - t0));
+        g_fps_out = g_gpu && g_cfg.framegen && fg_failed() ? -1 : (int)((uint32_t)(g_fg_shown - shown0) * 1000u / (now - t0));
+        shown0 = g_fg_shown;
+        frames = 0; t0 = now;
+    }
     static int shown_banner;
     int ban = g_banner && (int32_t)(g_banner_until - now) > 0 ? g_banner : 0;
     if (ban != shown_banner) {
@@ -349,11 +370,30 @@ void platform_present(uint32_t fb, int stride, int fmt) {
     }
     static uint32_t count;
     if ((!flip && (++count & 3)) || !g_win) return;  // pictures the processor writes do not flip
+    // the phone cannot keep up: every second picture only, so that the game does not slow down
+    extern uint64_t g_idle_us;
+    extern int g_debug;
+    static DWORD bt0, lowered_at;
+    static uint64_t idle0;
+    static int lowered, fl, odd;
+    fl += flip;
+    if (now - bt0 >= 1000) {
+        uint64_t idle = g_idle_us - idle0, span = (uint64_t)(now - bt0) * 1000;
+        if (g_debug) log_msg("load: %d flips, idle %d%%, lowered %d", fl, (int)(idle * 100 / span), lowered);
+        if (g_gpu && g_cfg.lower && !lowered && fl && fl < 28 && idle * 20 < span * 7 && !kernel_fast_loading()) { lowered = 1; lowered_at = now; }
+        else if (lowered && now - lowered_at > 5000) lowered = 0;
+        idle0 = g_idle_us; bt0 = now; fl = 0;
+    }
+    if (flip) odd = lowered && !odd;  // left out until the next picture comes
+    if (odd) { if (g_gpu && flip) gpu_skip_present(); return; }
     static DWORD fast_shown;  // fast loading: at most about 60 pictures per second
-    if (kernel_fast_loading()) {
+    g_gpu_novsync = kernel_fast_loading();
+    if (g_gpu_novsync) {
         if (now - fast_shown < 15) { if (g_gpu && flip) gpu_skip_present(); return; }
         fast_shown = now;
     }
+    g_disp_fb = fb; g_disp_stride = stride; g_disp_fmt = fmt;
+    if (flip) g_fg_flip = 1;
     if (g_gpu) gpu_present(fb, stride, fmt, 0, 0, 0, 0, g_cfg.filter);
     else software_present(fb, stride, fmt);
 }
@@ -448,6 +488,29 @@ JFN(pad)(JNIEnv *e, jclass k, jint player, jint buttons, jint x, jint y) {
     (void)e; (void)k;
     g_pad[player & 1] = (uint32_t)buttons;
     g_stick[player & 1] = (y << 8) | (x & 0xFF);
+}
+void gpu_driver(const char *path);
+void gpu_view(int w, int h);
+JFN(view)(JNIEnv *e, jclass k, jint w, jint h) { (void)e; (void)k; gpu_view(w, h); }
+extern int g_drv_state;
+JFN(driver)(JNIEnv *e, jclass k, jstring path, jint draw, jboolean flicker) {  // a Vulkan driver of the user, before the start
+    (void)k;
+    char p[512];
+    copy_str(e, path, p, sizeof(p));
+    gpu_driver(p);
+    // switches of the Turnip driver, which it reads when it starts
+    if (draw == 1) setenv("TU_DEBUG", "sysmem", 1);
+    else if (draw == 2) setenv("TU_DEBUG", "gmem", 1);
+    if (flicker) setenv("FD_DEV_FEATURES", "enable_tp_ubwc_flag_hint=1", 1);
+}
+JNIEXPORT jint JNICALL Java_de_tennisrecomp_app_Native_driverState(JNIEnv *e, jclass k) { (void)e; (void)k; return g_drv_state; }
+JNIEXPORT jint JNICALL Java_de_tennisrecomp_app_Native_fpsOut(JNIEnv *e, jclass k) { (void)e; (void)k; return g_fps_out; }
+void gpu_hdr_max(float nits);
+JFN(screen)(JNIEnv *e, jclass k, jfloat hz, jfloat nits) {  // refresh rate, brightest light
+    (void)e; (void)k;
+    if (hz > 1) g_fg_hz = hz;
+    g_screen_nits = nits;
+    gpu_hdr_max(nits);
 }
 JNIEXPORT jint JNICALL Java_de_tennisrecomp_app_Native_fps(JNIEnv *e, jclass k) { (void)e; (void)k; return g_fps; }
 #endif

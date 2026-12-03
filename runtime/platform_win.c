@@ -98,7 +98,7 @@ static int window_h(int scale) { return (int)(480 * scale / aspect_ratio() + 0.5
 
 void settings_load(void) {
     snprintf(g_ini, sizeof(g_ini), "%s\\tennis.ini", io_root());
-    g_cfg.renderer = clampv((int)GetPrivateProfileIntA("video", "renderer", 1, g_ini), 0, 2);
+    g_cfg.renderer = clampv((int)GetPrivateProfileIntA("video", "renderer", 1, g_ini), 0, 1);
     g_cfg.res = clampv((int)GetPrivateProfileIntA("video", "resolution", 1, g_ini), 1, 8);
     g_cfg.scale = clampv((int)GetPrivateProfileIntA("video", "scale", 2, g_ini), 1, 6);
     g_cfg.fullscreen = GetPrivateProfileIntA("video", "fullscreen", 0, g_ini) != 0;
@@ -374,7 +374,7 @@ static void item_text(int i, wchar_t *l, wchar_t *v, int n) {
     }
     case MI_RENDERER:
         wcsncpy(l, L"Renderer", n);
-        swprintf(v, n, L"%ls%ls", g_cfg.renderer == 2 ? TR(L"Grafikkarte (Vulkan)", L"Graphics card (Vulkan)") : g_cfg.renderer ? TR(L"Grafikkarte (Direct3D 11)", L"Graphics card (Direct3D 11)") : L"Software",
+        swprintf(v, n, L"%ls%ls", g_cfg.renderer ? L"Vulkan" : L"Software",
                  g_cfg.renderer != g_gpu ? TR(L" – nach Neustart", L" – after restart") : L"");
         break;
     case MI_RES: {
@@ -458,6 +458,7 @@ static void item_text(int i, wchar_t *l, wchar_t *v, int n) {
         if (!g_gpu) wcsncpy(v, TR(L"Nur mit Grafikkarte", L"Graphics card only"), n);
         else if (st == 3) wcsncat(v, TR(L" – nach Neustart", L" – after restart"), n - wcslen(v) - 1);
         else if (st == 2) wcsncat(v, TR(L" – HDR ist in Windows aus", L" – HDR is off in Windows"), n - wcslen(v) - 1);
+        else if (st == 4) wcsncat(v, TR(L" – nicht vom Grafiktreiber angeboten", L" – not offered by the graphics driver"), n - wcslen(v) - 1);
         break;
     }
     case MI_HDRWHITE: wcsncpy(l, TR(L"HDR: Helligkeit von Weiß", L"HDR: brightness of white"), n); if (g_cfg.hdr_white) swprintf(v, n, L"%d Nits", g_cfg.hdr_white);
@@ -637,7 +638,7 @@ void platform_init(void) {
     wc.lpfnWndProc = wndproc;
     wc.hInstance = GetModuleHandleA(NULL);
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
-    wc.hIcon = LoadIconA(wc.hInstance, MAKEINTRESOURCEA(1));  // added by the setup (the game's own icon)
+    wc.hIcon = LoadIconA(wc.hInstance, MAKEINTRESOURCEA(1));  // tennis.rc, or added by the setup
     wc.lpszClassName = "EverybodysTennisRecomp";
     RegisterClassA(&wc);
     RECT r = { 0, 0, 480 * g_cfg.scale, window_h(g_cfg.scale) };
