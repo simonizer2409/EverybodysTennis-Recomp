@@ -65,6 +65,7 @@ int fg_failed(void);
 void fg_retry(void);
 float gpu_hdr_white(void);  // nits in use
 int gpu_hdr_state(void);  // 0 off, 1 shown, 2 Windows or the screen is not in HDR mode, 3 after a restart, 4 not offered by the driver
+void gpu_close(void);         // at the end of the game
 void gpu_skip_present(void);  // a picture that is not shown
 extern int g_gpu_novsync;    // fast loading: do not wait for the screen
 int gpu_res(void);

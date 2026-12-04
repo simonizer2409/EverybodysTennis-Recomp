@@ -21,6 +21,7 @@
 #include "log.h"
 #include "versus.h"
 #include "settings.h"
+extern uint32_t g_vs_pad_fn, g_vs_player_fn, g_vs_free_fn, g_vs_hub_fn, g_vs_ctor_fn, g_vs_confirm_fn, g_vs_select_fn, g_vs_slotset_fn, g_vs_ov_fn[12];
 
 #define PAD_FN      0x0882DC00u
 #define PLAYER_FN   0x088AA7B8u

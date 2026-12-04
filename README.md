@@ -51,7 +51,7 @@ saves and settings are kept.
 The setup can also run silently:
 
 ```powershell
-EverybodysTennisRecomp-Setup-0.4.exe /S /iso="D:\Games\Everybodys Tennis.iso" /lang=en
+EverybodysTennisRecomp-Setup-0.5.exe /S /iso="D:\Games\Everybodys Tennis.iso" /lang=en
 ```
 
 Options: `/target=windows|android|both`, `/apkdir=<folder>` (Android app), `/dir=<folder>`, `/nodesktop`, `/nostartmenu`, `/importsave` (import the PPSSPP save).
@@ -66,7 +66,7 @@ own disc image**:
 
 1. Start the setup (the same file as for Windows) and select **Android**. Windows and Android together works too.
 2. Choose your disc image and a folder and click **Install**. This usually takes only a few minutes.
-3. Copy `EverybodysTennis.apk` and your disc image (`.iso`) to the phone.
+3. Copy `EverybodysTennis.apk` and your disc image (`.iso` or `.chd`) to the phone.
 4. Tap the APK on the phone and allow the installation. In the app, choose your disc image.
 
 All settings are on the app's start screen: resolution, picture format (also **19.5:9** for phones), filters, sound,
@@ -106,7 +106,7 @@ controller all work.
 | Picture format | 16:9, 16:10, 3:2, 4:3, 19.5:9 |
 | Anti-aliasing (MSAA, FXAA), Anisotropic filtering | Smoother edges; sharper surfaces seen at an angle (graphics card only) |
 | Controls (tab) | Choose player 1 or 2: device (automatic, keyboard, a certain controller), keys and controller buttons for each player |
-| Graphics driver (Android) | Import a Turnip driver as a zip file (only phones with Adreno graphics). If it does not work, the phone's own driver is used. If the picture has errors, try the drawing method *Direct*; there is also a switch against flicker. No driver is included |
+| Graphics driver (Android) | Import a Turnip driver as a zip file (only phones with Adreno graphics). If it does not work, the phone's own driver is used. If the picture has errors, try the drawing method *Direct*; there is also a switch against flicker. With an imported driver, HDR together with generated pictures can cause problems (pale picture). No driver is included |
 | Generated pictures | Computes pictures in between (2x, 4x or 8x) up to a target of 60, 120, 240 pictures per second or no limit. Needs your own `Lossless.dll` (the program Lossless Scaling); it is not included. The first start takes a few seconds longer. On Android, choose the file in the settings of the app |
 | Colour (tab) | Brightness, contrast, saturation, glow; HDR output for HDR screens (graphics card only; on Android the screen needs HDR10) |
 | Smooth 2D pictures | Smoother edges for menu pictures, from 2x resolution (graphics card only) |
@@ -198,7 +198,7 @@ Building the release setup (needs a finished build and a toolchain that also con
 `python\`):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Version 0.4
+powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Version 0.5
 ```
 
 Building the release setup additionally needs (for Android) JDK 17, the Android SDK with NDK, and the FFmpeg 8.1 Android jars of
@@ -208,7 +208,7 @@ Building the release setup additionally needs (for Android) JDK 17, the Android 
 powershell -ExecutionPolicy Bypass -File android\native\build.ps1
 ```
 
-`release.ps1` writes `dist\EverybodysTennisRecomp-Setup-0.4.exe` and `dist\SHA256SUMS.txt`. The setup contains
+`release.ps1` writes `dist\EverybodysTennisRecomp-Setup-0.5.exe` and `dist\SHA256SUMS.txt`. The setup contains
 the prebuilt runtime, the recompiler, a trimmed compiler and Python – but no game code or data. The
 folders `game\`, `generated\`, `bin\` and `build\` contain material derived from the game and must never
 be published.

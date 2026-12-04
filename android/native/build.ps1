@@ -30,7 +30,7 @@ foreach ($a in $Abi) {
     $script:newest = (Get-ChildItem runtime\*.h, runtime\*.inc, android\native\compat\*.h, android\native\shaders\*.h -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1).LastWriteTime
     $rt = @(Get-ChildItem runtime\*.c | Where-Object Name -notin 'platform_win.c', 'pad.c', 'osk.c') + @(Get-Item android\native\compat\compat.c)
     Invoke-Compile $rt "$obj\rt" ($base + @('-DTENNIS_SPLIT', '-Iandroid\native\compat', '-Iandroid\native\shaders', '-Iruntime', '-Igenerated', "-I`"$ff`""))
-    & $clang "--target=$($target[$a])" -shared -o "$lib\libtennis.so" (Get-ChildItem "$obj\rt\*.o").FullName -llog -landroid -lnativewindow -laaudio -lvulkan -lm -ldl '-Wl,-z,max-page-size=16384' '-Wl,-soname,libtennis.so'
+    & $clang "--target=$($target[$a])" -shared -o "$lib\libtennis.so" (Get-ChildItem "$obj\rt\*.o").FullName -llog -landroid -lnativewindow -laaudio -lvulkan -lm -ldl '-Wl,-z,max-page-size=16384' '-Wl,-soname,libtennis.so' '-Wl,-Bsymbolic'
     if ($LASTEXITCODE) { throw 'link failed' }
     $z = [IO.Compression.ZipFile]::OpenRead((Get-ChildItem "download\ffmpeg-android\*-android-$(if ($a -eq 'x86_64') {'x86_64'} else {'arm64'}).jar").FullName)
     foreach ($n in 'libavcodec.so', 'libavutil.so', 'libswresample.so') { $e = $z.GetEntry("lib/$a/$n"); [IO.Compression.ZipFileExtensions]::ExtractToFile($e, "$root\$lib\$n", $true) }

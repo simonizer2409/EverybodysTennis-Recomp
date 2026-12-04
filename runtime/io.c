@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
+#include "chd.h"
 #include "hle.h"
 #include "log.h"
 
@@ -35,6 +36,7 @@ static Fd g_fds[MAX_FDS];
 static char g_root[MAX_PATH];
 static char g_cwd[256] = "disc0:/PSP_GAME/USRDIR";
 static FILE *g_iso;
+static Chd *g_chd;         // the image is in CHD format
 static int64_t g_iso_size;
 static uint32_t g_root_lba, g_root_size;
 static CRITICAL_SECTION g_iso_cs;
@@ -42,13 +44,153 @@ static CRITICAL_SECTION g_iso_cs;
 const char *io_root(void) { return g_root; }
 const char *io_memstick(void) { return "memstick"; }
 
+// how long reading the disc image takes (a slow memory card shows here), written every 5 seconds
+static struct { uint32_t n, slow; uint64_t bytes; double ms, max; DWORD last; } g_rd;
+static double ms_now(void) {
+    static double f;
+    LARGE_INTEGER c;
+    if (!f) { LARGE_INTEGER q; QueryPerformanceFrequency(&q); f = (double)q.QuadPart / 1000.0; }
+    QueryPerformanceCounter(&c);
+    return (double)c.QuadPart / f;
+}
+
+double g_io_wait_ms;   // all time spent waiting for the disc image (a slow memory card is no reason to drop generated pictures)
+static void read_stats(double t0, uint32_t len, int hit) {
+    static uint32_t hits;
+    double t = ms_now() - t0;
+    g_io_wait_ms += t;
+    g_rd.n++; g_rd.bytes += len; g_rd.ms += t; hits += hit;
+    if (t > g_rd.max) g_rd.max = t;
+    if (t > 20) g_rd.slow++;
+    DWORD now = GetTickCount();
+    if (now - g_rd.last >= 5000) {
+        if (g_rd.last) log_msg("disc: %u reads, %.1f MB, %.0f ms in all, longest %.0f ms, %u longer than 20 ms, %u%% from memory", g_rd.n,
+                               g_rd.bytes / 1048576.0, g_rd.ms, g_rd.max, g_rd.slow, g_rd.n ? hits * 100 / g_rd.n : 0);
+        memset(&g_rd, 0, sizeof(g_rd));
+        g_rd.last = now;
+        hits = 0;
+    }
+}
+
+#ifdef __ANDROID__
+// Memory cards can be slow: what was read stays in memory (64 MB), and the next pieces are read ahead in the background
+#include <pthread.h>
+#include <unistd.h>
+#define CBLK (64 << 10)
+#define CNUM 1024
+static uint8_t *g_cbuf;
+static int64_t g_ctag[CNUM];           // block number + 1 in each place
+static pthread_mutex_t g_cm = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_cc = PTHREAD_COND_INITIALIZER;
+static int64_t g_ahead[8];
+static int g_nahead;
+
+static void raw_read(int64_t off, uint8_t *dst, uint32_t len) {
+    uint32_t n = 0;
+    if (g_chd) { EnterCriticalSection(&g_iso_cs); n = chd_read(g_chd, off, dst, len); LeaveCriticalSection(&g_iso_cs); }
+    else while (n < len) { ssize_t r = pread(fileno(g_iso), dst + n, len - n, off + n); if (r <= 0) break; n += (uint32_t)r; }
+    if (n < len) memset(dst + n, 0, len - n);
+}
+static int cache_get(int64_t b, uint8_t *dst, uint32_t o, uint32_t n) {
+    pthread_mutex_lock(&g_cm);
+    int hit = g_ctag[b % CNUM] == b + 1;
+    if (hit) memcpy(dst, g_cbuf + (size_t)(b % CNUM) * CBLK + o, n);
+    pthread_mutex_unlock(&g_cm);
+    return hit;
+}
+static void cache_put(int64_t b, const uint8_t *src) {
+    pthread_mutex_lock(&g_cm);
+    memcpy(g_cbuf + (size_t)(b % CNUM) * CBLK, src, CBLK);
+    g_ctag[b % CNUM] = b + 1;
+    pthread_mutex_unlock(&g_cm);
+}
+static void *read_ahead(void *p) {
+    (void)p;
+    uint8_t *tmp = malloc(CBLK);
+    for (;;) {
+        pthread_mutex_lock(&g_cm);
+        while (!g_nahead) pthread_cond_wait(&g_cc, &g_cm);
+        int64_t b = g_ahead[--g_nahead];
+        int have = g_ctag[b % CNUM] == b + 1;
+        pthread_mutex_unlock(&g_cm);
+        if (!have) { raw_read(b * CBLK, tmp, CBLK); cache_put(b, tmp); }
+    }
+    return NULL;
+}
+static void iso_read(int64_t off, void *dst, uint32_t len) {
+    double t0 = ms_now();
+    uint8_t *d = dst, *tmp = NULL;
+    int all = 1;
+    int64_t last = -1;
+    while (len) {
+        int64_t b = off / CBLK;
+        uint32_t o = (uint32_t)(off % CBLK), n = CBLK - o < len ? CBLK - o : len;
+        if (!cache_get(b, d, o, n)) {
+            if (!tmp) tmp = malloc(CBLK);
+            raw_read(b * CBLK, tmp, CBLK);
+            cache_put(b, tmp);
+            memcpy(d, tmp + o, n);
+            all = 0;
+        }
+        last = b;
+        d += n; off += n; len -= n;
+    }
+    free(tmp);
+    pthread_mutex_lock(&g_cm);
+    g_nahead = 0;   // the next two pieces, the nearest first
+    if (last >= 0 && (last + 2) * CBLK < g_iso_size) { g_ahead[g_nahead++] = last + 2; g_ahead[g_nahead++] = last + 1; pthread_cond_signal(&g_cc); }
+    read_stats(t0, (uint32_t)(d - (uint8_t *)dst), all);
+    pthread_mutex_unlock(&g_cm);
+}
+#else
 static void iso_read(int64_t off, void *dst, uint32_t len) {
     EnterCriticalSection(&g_iso_cs);
-    _fseeki64(g_iso, off, SEEK_SET);
-    size_t n = fread(dst, 1, len, g_iso);
+    double t0 = ms_now();
+    size_t n;
+    if (g_chd) {
+        n = chd_read(g_chd, off, dst, len);
+        if (n < len && off + len <= g_iso_size) log_msg("io: the disc image is damaged at %lld", (long long)(off + n));
+    } else {
+        _fseeki64(g_iso, off, SEEK_SET);
+        n = fread(dst, 1, len, g_iso);
+    }
     if (n < len) memset((uint8_t *)dst + n, 0, len - n);
+    read_stats(t0, len, 0);
     LeaveCriticalSection(&g_iso_cs);
 }
+#endif
+
+#ifdef __ANDROID__
+// 0: the European disc UCES01420, 1: something else, 2: a CHD that is damaged or of a kind that is not supported
+int io_check(FILE *f) {
+    Chd *c = NULL;
+    if (chd_is(f) && !(c = chd_open(f))) return 2;
+    uint8_t *b = calloc(1, 1 << 20);
+    int r = 1;
+#define GET(off, n) (c ? chd_read(c, off, b, n) : (uint32_t)(_fseeki64(f, off, SEEK_SET) ? 0 : fread(b, 1, n, f)))
+    if (!b || GET(16 * 2048, 2048) != 2048) { r = c ? 2 : 1; goto out; }
+    if (memcmp(b + 1, "CD001", 5)) goto out;
+    uint32_t lba, size, p = 0;
+    memcpy(&lba, b + 158, 4);
+    memcpy(&size, b + 166, 4);
+    if (size < 2048 || size > 1 << 20) goto out;
+    size = GET((int64_t)lba * 2048, size);
+    while (p + 34 < size) {
+        uint32_t len = b[p], nl = b[p + 32];
+        if (!len) { p = (p / 2048 + 1) * 2048; continue; }
+        if (nl >= 12 && p + 33 + 12 <= size && !memcmp(b + p + 33, "UMD_DATA.BIN", 12)) {
+            memcpy(&lba, b + p + 2, 4);
+            if (GET((int64_t)lba * 2048, 64) == 64 && !memcmp(b, "UCES-01420", 10)) r = 0;
+            break;
+        }
+        p += len;
+    }
+out:
+    free(b);
+    chd_close(c);
+    return r;
+}
+#endif
 
 void io_init(const char *root) {
     strncpy(g_root, root, sizeof(g_root) - 1);
@@ -59,9 +201,23 @@ void io_init(const char *root) {
     if (!g_iso) fatal("cannot open %s", p);
     _fseeki64(g_iso, 0, SEEK_END);
     g_iso_size = _ftelli64(g_iso);
+    if (chd_is(g_iso)) {
+        g_chd = chd_open(g_iso);
+        if (!g_chd) fatal("disc image: this kind of CHD is not supported");
+        g_iso_size = chd_size(g_chd);
+    }
+#ifdef __ANDROID__
+    g_cbuf = calloc(CNUM, CBLK);   // only the parts in use take memory
+    if (!g_cbuf) fatal("not enough memory");
+    pthread_t t;
+    pthread_create(&t, NULL, read_ahead, NULL);
+#endif
     uint8_t pvd[2048];
     iso_read(16 * 2048, pvd, 2048);
     if (memcmp(pvd + 1, "CD001", 5)) fatal("disc.iso: no ISO9660 volume descriptor");
+    uint32_t blocks;
+    memcpy(&blocks, pvd + 80, 4);
+    if ((int64_t)blocks * 2048 > g_iso_size) log_msg("disc image: only %lld of %lld MB - the file is incomplete, the game will stop loading", (long long)(g_iso_size >> 20), (long long)blocks * 2048 >> 20);
     memcpy(&g_root_lba, pvd + 156 + 2, 4);
     memcpy(&g_root_size, pvd + 156 + 10, 4);
     const char *dirs[] = { "", "\\PSP", "\\PSP\\SAVEDATA", "\\PSP\\GAME" };

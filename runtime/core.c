@@ -16,6 +16,7 @@ uint64_t g_ge_dump_at_us;  // --ge-dump-at N (seconds): log primitives from then
 uint64_t g_trace_at_us;    // --trace-at N (seconds): enable the HLE call trace from then on
 uint32_t g_watch_addr, g_watch_min_a2;
 uint16_t *g_fncov;
+int g_fn_debug;
 void watch_hit(Ctx *c, uint32_t a) {
     static int hits;
     if (c->r[6] < g_watch_min_a2 || hits >= 40) return;
@@ -241,10 +242,10 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--watch") && i + 1 < argc) {
             unsigned a = 0, m = 0;
             sscanf(argv[i + 1], "%x:%x", &a, &m);
-            g_watch_addr = a; g_watch_min_a2 = m;
+            g_watch_addr = a; g_watch_min_a2 = m; g_fn_debug = 1;
         }
         if (!strcmp(argv[i], "--profile")) { extern int g_profile; g_profile = 1; }
-        if (!strcmp(argv[i], "--fncov")) g_fncov = calloc(0x100000, 2);
+        if (!strcmp(argv[i], "--fncov")) { g_fncov = calloc(0x100000, 2); g_fn_debug = 1; }
         if (!strcmp(argv[i], "--memsnap") && i + 1 < argc) {  // debugging: "t1,t2,..." seconds
             extern double g_memsnap_t[16]; extern int g_memsnap_n;
             char tmp[256]; strncpy(tmp, argv[i + 1], 255); tmp[255] = 0;

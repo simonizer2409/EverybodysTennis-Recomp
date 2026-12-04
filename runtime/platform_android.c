@@ -10,6 +10,8 @@
 #include <unistd.h>
 #include <android/log.h>
 #include <android/native_window_jni.h>
+#include <dlfcn.h>
+#include <sys/prctl.h>
 #include <windows.h>
 #include "hle.h"
 #include "log.h"
@@ -283,6 +285,8 @@ static pthread_cond_t g_win_c = PTHREAD_COND_INITIALIZER;
 static ANativeWindow *g_win;       // set by the app
 static int g_win_changed;
 static volatile int g_hold;        // the app is in the background
+extern int g_drv_state;
+extern double g_vk_wait_ms;
 volatile int g_fps, g_fps_out;  // out: with generated pictures (0: none, -1: not possible)
 extern int g_res;
 
@@ -304,10 +308,28 @@ static void software_present(uint32_t fb, int stride, int fmt) {
     ANativeWindow_unlockAndPost(g_win);
 }
 
+// Android 13: tells the system how long the work for a picture takes, so that the processor runs fast enough
+typedef struct Hints Hints;
+static Hints *g_hint;
+static int (*hint_report)(Hints *, int64_t);
+static void hint_init(void) {
+    prctl(PR_SET_TIMERSLACK, 20000ul);
+    void *l = dlopen("libandroid.so", RTLD_NOW);
+    void *(*mgr)(void) = (void *(*)(void))dlsym(l, "APerformanceHint_getManager");
+    Hints *(*make)(void *, const int32_t *, size_t, int64_t) = (Hints *(*)(void *, const int32_t *, size_t, int64_t))dlsym(l, "APerformanceHint_createSession");
+    hint_report = (int (*)(Hints *, int64_t))dlsym(l, "APerformanceHint_reportActualWorkDuration");
+    int32_t tid = gettid();
+    void *m = mgr && make && hint_report ? mgr() : NULL;
+    if (m) g_hint = make(m, &tid, 1, 14000000);  // a third of the time is kept free
+    log_msg("performance hints: %s", g_hint ? "on" : "not on this phone");
+}
 void platform_init(void) {
+    hint_init();
     settings_load();
     if (g_cfg.renderer && !render_gpu_init(NULL)) log_msg("renderer: software");
     render_set_resolution(g_cfg.res);
+    log_msg("settings: %dx, msaa %d, aniso %d, fxaa %d, glow %d, hdr %d, generated pictures %d (limit %d), vsync %d, driver %d", g_cfg.res, g_cfg.msaa,
+            g_cfg.aniso, g_cfg.fxaa, g_cfg.bloom, g_cfg.hdr, g_cfg.framegen, g_cfg.fg_limit, g_cfg.vsync, g_drv_state);
 }
 
 static int wait_window(void) {  // a window to draw on; the guest clock stands still without one
@@ -352,6 +374,15 @@ void platform_present(uint32_t fb, int stride, int fmt) {
     last = fb;
     DWORD now = GetTickCount();
     if (flip) frames++;
+    if (flip && g_hint) {  // work since the last picture, without waiting
+        extern uint64_t g_idle_us;
+        static uint64_t t_us, idle_us;
+        static double wait_ms;
+        uint64_t t = kernel_time_us();
+        int64_t busy = (int64_t)(t - t_us) - (int64_t)(g_idle_us - idle_us) - (int64_t)((g_vk_wait_ms - wait_ms) * 1000);
+        if (t_us && busy > 0 && busy < 200000) hint_report(g_hint, busy * 1000);
+        t_us = t; idle_us = g_idle_us; wait_ms = g_vk_wait_ms;
+    }
     if (now - t0 >= 1000) {
         static int shown0;
         g_fps = (int)(frames * 1000u / (now - t0));
@@ -379,9 +410,29 @@ void platform_present(uint32_t fb, int stride, int fmt) {
     fl += flip;
     if (now - bt0 >= 1000) {
         uint64_t idle = g_idle_us - idle0, span = (uint64_t)(now - bt0) * 1000;
-        if (g_debug) log_msg("load: %d flips, idle %d%%, lowered %d", fl, (int)(idle * 100 / span), lowered);
-        if (g_gpu && g_cfg.lower && !lowered && fl && fl < 28 && idle * 20 < span * 7 && !kernel_fast_loading()) { lowered = 1; lowered_at = now; }
-        else if (lowered && now - lowered_at > 5000) lowered = 0;
+        static double wait0;
+        static int behind, logs, every;
+        static DWORD rest_until, rest_len = 20000;
+        extern int g_fg_rest;
+        double wait = g_vk_wait_ms - wait0;
+        wait0 = g_vk_wait_ms;
+        behind = fl >= 10 && fl < 28 && span < 1300000 && !kernel_fast_loading() ? behind + 1 : 0;
+        // generated pictures only make way when the phone has (almost) no time left; slow loading is no reason
+        static int full;
+        extern double g_io_wait_ms;
+        static double io0;
+        double io = (g_io_wait_ms - io0) * 1000;   // us
+        io0 = g_io_wait_ms;
+        full = fl >= 1 && fl < 28 && span < 5000000 && !kernel_fast_loading() && idle * 100 < span * 15 && io * 10 < span ? full + 1 : 0;
+        if (g_debug || (behind && logs++ < 300) || ++every % 5 == 0)
+            log_msg("load: %d flips, idle %d%%, waiting %d%%, lowered %d, behind %d", fl, (int)(idle * 100 / span), (int)(wait * 100000 / span), lowered, behind);
+        if (g_fg_rest && (int32_t)(now - rest_until) >= 0) g_fg_rest = 0;
+        if (full >= 2 && g_cfg.framegen && !g_fg_rest) {  // the game itself comes first
+            g_fg_rest = 1; rest_until = now + rest_len; behind = full = 0;
+            log_msg("framegen: too slow here (%d pictures, idle %d%%), off for %u s", fl, (int)(idle * 100 / span), (unsigned)(rest_len / 1000));
+            if (rest_len < 160000) rest_len *= 2;
+        } else if (behind >= 4 && g_gpu && g_cfg.lower && !lowered && idle * 20 < span * 7) { lowered = 1; lowered_at = now; }
+        else if (lowered && now - lowered_at > 5000) lowered = behind = 0;
         idle0 = g_idle_us; bt0 = now; fl = 0;
     }
     if (flip) odd = lowered && !odd;  // left out until the next picture comes
@@ -458,6 +509,15 @@ JFN(start)(JNIEnv *e, jclass k, jobject host, jstring root, jstring game, jint i
     pthread_attr_setstacksize(&a, 8 << 20);
     pthread_create(&t, &a, game_thread, s);
 }
+JNIEXPORT jint JNICALL Java_de_tennisrecomp_app_Native_checkDisc(JNIEnv *e, jclass k, jint fd) {
+    int io_check(FILE *f);
+    (void)e; (void)k;
+    FILE *f = fdopen(dup(fd), "rb");
+    if (!f) return 1;
+    int r = io_check(f);
+    fclose(f);
+    return r;
+}
 JFN(surface)(JNIEnv *e, jclass k, jobject surface) {
     (void)k;
     pthread_mutex_lock(&g_win_m);
@@ -492,7 +552,6 @@ JFN(pad)(JNIEnv *e, jclass k, jint player, jint buttons, jint x, jint y) {
 void gpu_driver(const char *path);
 void gpu_view(int w, int h);
 JFN(view)(JNIEnv *e, jclass k, jint w, jint h) { (void)e; (void)k; gpu_view(w, h); }
-extern int g_drv_state;
 JFN(driver)(JNIEnv *e, jclass k, jstring path, jint draw, jboolean flicker) {  // a Vulkan driver of the user, before the start
     (void)k;
     char p[512];

@@ -42,13 +42,14 @@ static uint64_t hash_mem(const void *data, size_t n) {
     return h ^ (h >> 29);
 }
 
-static void tex_decode(const DS *st, int w, int h) {
+static void tex_decode_rows(const DS *st, int w, int y0, int y1) {
     const DS *old = S;
     S = st;
-    for (int y = 0; y < h; y++)
+    for (int y = y0; y < y1; y++)
         for (int x = 0; x < w; x++) g_tex_buf[y * w + x] = fetch_texel(&st->tex, x, y);
     S = old;
 }
+static void tex_decode(const DS *st, int w, int h) { tex_decode_rows(st, w, 0, h); }
 
 static void unpack_f(uint32_t c, float *o) {
     o[0] = (c & 255) / 255.f; o[1] = ((c >> 8) & 255) / 255.f; o[2] = ((c >> 16) & 255) / 255.f; o[3] = (c >> 24) / 255.f;

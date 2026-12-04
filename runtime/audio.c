@@ -26,7 +26,7 @@ typedef struct {
 static ACh g_ch[NCH];
 #ifdef __ANDROID__
 #include <aaudio/AAudio.h>
-static AAudioStream *g_wo;
+#include <sys/resource.h>
 static int16_t g_devbuf[1][DEV_FRAMES * 2];
 #else
 static HWAVEOUT g_wo;
@@ -39,6 +39,26 @@ volatile uint32_t g_loud_tick;  // last time something audible was queued
 
 static LONG64 fill(ACh *c) { return c->wr - c->rd; }
 
+// sound that came too late, written every 5 seconds: "late from the game" means the game did not deliver in time
+// (for example while it waited for the memory card), "gaps on the phone" means the phone ran out of sound to play
+static uint32_t g_late, g_late_frames;
+#ifdef __ANDROID__
+static AAudioStream *g_wo;
+#endif
+static void late_log(void) {
+    static DWORD last;
+    static int32_t xr0;
+    DWORD now = GetTickCount();
+    if (now - last < 5000) return;
+    int32_t xr = 0, size = 0, cap = 0, burst = 0;
+#ifdef __ANDROID__
+    if (g_wo) { xr = AAudioStream_getXRunCount(g_wo); size = AAudioStream_getBufferSizeInFrames(g_wo); cap = AAudioStream_getBufferCapacityInFrames(g_wo); burst = AAudioStream_getFramesPerBurst(g_wo); }
+#endif
+    if (last) log_msg("sound: %u times late from the game (%.0f ms missing), %d gaps on the phone; buffer %d of %d, burst %d",
+                      g_late, g_late_frames / 44.1, xr - xr0, size, cap, burst);
+    xr0 = xr; g_late = g_late_frames = 0; last = now;
+}
+
 static void mix_into(int16_t *out, int frames) {
     int32_t acc[DEV_FRAMES * 2];
     memset(acc, 0, sizeof(int32_t) * frames * 2);
@@ -46,6 +66,13 @@ static void mix_into(int16_t *out, int frames) {
         ACh *c = &g_ch[i];
         LONG64 avail = fill(c);
         int n = avail < frames ? (int)avail : frames;
+        // a gap only counts when the sound goes on shortly after it (not when a sound simply ends)
+        static uint8_t playing[NCH];
+        static uint32_t gap[NCH];
+        if (gap[i] && n > 0 && gap[i] < 44100 / 5) { g_late++; g_late_frames += gap[i]; gap[i] = 0; }
+        if (playing[i] && c->reserved && n < frames) gap[i] += frames - n;
+        if (gap[i] >= 44100 / 5 || !c->reserved) gap[i] = 0;
+        playing[i] = c->reserved && (n == frames || (playing[i] && gap[i]));
         LONG64 rd = c->rd;
         for (int k = 0; k < n; k++) {
             int idx = (int)((rd + k) % RING);
@@ -54,6 +81,7 @@ static void mix_into(int16_t *out, int frames) {
         }
         InterlockedExchange64(&c->rd, rd + n);
     }
+    late_log();
     // soft knee above 24000 instead of hard clipping when music and effects add up
     const int knee = 24000, room = 32767 - 24000;
     for (int k = 0; k < frames * 2; k++) {
@@ -86,25 +114,33 @@ static void record(const int16_t *s, int frames) {
 #ifdef __ANDROID__
 extern volatile int g_audio_hold;  // platform_android.c: the app is in the background
 // the device reports when it was disconnected (headphones); the writing thread opens it again
-static AAudioStream *open_stream(void) {
+static AAudioStream *open_stream2(int big) {
     AAudioStreamBuilder *b = NULL;
     AAudioStream *st = NULL;
     if (AAudio_createStreamBuilder(&b) != AAUDIO_OK) return NULL;
     AAudioStreamBuilder_setSampleRate(b, 44100);
     AAudioStreamBuilder_setChannelCount(b, 2);
     AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_I16);
-    AAudioStreamBuilder_setPerformanceMode(b, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+    AAudioStreamBuilder_setPerformanceMode(b, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);   // small pieces; the room is asked for below
+    if (big) AAudioStreamBuilder_setBufferCapacityInFrames(b, 8192);
     AAudioStreamBuilder_setUsage(b, AAUDIO_USAGE_GAME);
     if (AAudioStreamBuilder_openStream(b, &st) != AAUDIO_OK) st = NULL;
     AAudioStreamBuilder_delete(b);
     if (st) {
-        AAudioStream_setBufferSizeInFrames(st, DEV_FRAMES * 4);
+        // with a large buffer some devices take the sound in very large pieces (the game's buffers then run dry): not then
+        if (big && AAudioStream_getFramesPerBurst(st) > 1024) { AAudioStream_close(st); return NULL; }
+        AAudioStream_setBufferSizeInFrames(st, big ? 4410 : DEV_FRAMES * 4);   // about 100 ms (or what the phone allows)
         if (AAudioStream_requestStart(st) != AAUDIO_OK) { AAudioStream_close(st); st = NULL; }
     }
     return st;
 }
+static AAudioStream *open_stream(void) {
+    AAudioStream *s = open_stream2(1);
+    return s ? s : open_stream2(0);
+}
 static DWORD WINAPI audio_thread(LPVOID p) {
     (void)p;
+    if (setpriority(PRIO_PROCESS, 0, -19)) log_msg("audio: normal priority only");  // the urgent priority of sound threads
     for (;;) {
         if (g_audio_hold) { Sleep(20); continue; }
         mix_into(g_devbuf[0], DEV_FRAMES);

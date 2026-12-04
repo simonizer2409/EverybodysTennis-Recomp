@@ -50,7 +50,7 @@ enum {
     S_ISO_T, S_ISO, S_BROWSE, S_ISO_OK, S_CHD_OK, S_ISO_BAD_OPEN, S_ISO_BAD_ID, S_ISO_BAD_EBOOT, S_ISO_BAD_HASH, S_FILTER,
     S_DIR_T, S_DIR, S_FREE, S_DESKTOP, S_STARTMENU, S_IMPORT, S_UPDATE, S_PICKDIR,
     S_APK_T, S_APK, S_APK_NOTE,
-    S_PROG_T, S_PROG, S_ST_EXTRACT, S_ST_CHD, S_ST_DECRYPT, S_ST_RECOMP, S_ST_COMPILE, S_ST_LINK, S_ST_COPY, S_ST_FINISH, S_ST_APK_COMPILE, S_ST_APK, S_ST_APK_ISO,
+    S_PROG_T, S_PROG, S_ST_EXTRACT, S_ST_CHD, S_ST_DECRYPT, S_ST_RECOMP, S_ST_COMPILE, S_ST_LINK, S_ST_COPY, S_ST_FINISH, S_ST_APK_COMPILE, S_ST_APK,
     S_DONE_T, S_DONE, S_DONE_APK, S_PLAY, S_OPEN, S_FAIL_T, S_FAIL, S_CANCELLED, S_CONFIRM_CANCEL,
     S_ERR_SPACE, S_ERR_DIR, S_ERR_PAYLOAD, S_ERR_PROC, S_ERR_RUNNING, S_ERR_WRITE, S_ERR_ISO,
     S_UN_ASK, S_UN_KEEP, S_UN_DONE, S_UN_KEPT, S_UN_NOTFOUND,
@@ -117,9 +117,9 @@ static const wchar_t *g_text[S_COUNT][2] = {
     { L"Ordner für die Android-App", L"Folder for the Android app" },
     { L"In welchem Ordner soll die fertige App (" APK_NAME L") gespeichert werden?", L"Which folder should the finished app (" APK_NAME L") be saved to?" },
     { L"Die fertige App enthält Teile deines Spiels – gib sie deshalb nicht weiter. "
-      L"Bei einem CHD-Abbild wird die entpackte ISO (1,4 GB) daneben gelegt, weil das Handy sie braucht.",
+      L"Dein Spielabbild (.iso oder .chd) kopierst du selbst auf das Handy.",
       L"The finished app contains parts of your game – so do not share it. "
-      L"With a CHD image, the unpacked ISO (1.4 GB) is put next to it because the phone needs it." },
+      L"Copy your disc image (.iso or .chd) to the phone yourself." },
     { L"Installation läuft", L"Installing" },
     { L"Das Spiel wird jetzt auf diesem PC übersetzt. Je nach Rechner dauert das zwei bis zehn Minuten.",
       L"The game is now being translated on this PC. Depending on the computer this takes two to ten minutes." },
@@ -133,19 +133,18 @@ static const wchar_t *g_text[S_COUNT][2] = {
     { L"Richte Verknüpfungen ein …", L"Creating shortcuts …" },
     { L"Kompiliere für Android – Teil %d von %d …", L"Compiling for Android – part %d of %d …" },
     { L"Erstelle und signiere die Android-App …", L"Packing and signing the Android app …" },
-    { L"Kopiere das Spielabbild für das Handy …", L"Copying the game image for the phone …" },
     { L"Fertig", L"Done" },
     { L"Everybody's Tennis wurde installiert.\n\nIm Spiel öffnen Esc oder F1 die Einstellungen (Controller: Select + Start) – "
       L"dort findest du Auflösung, Bildformat, Sprache, Tastenbelegung und den Zwei-Spieler-Modus.",
       L"Everybody's Tennis has been installed.\n\nIn the game, Esc or F1 opens the settings (controller: Select + Start) – "
       L"with resolution, picture format, language, key bindings and the two-player mode." },
     { L"Die Android-App ist fertig: " APK_NAME L"\n"
-      L"1. Kopiere die App und dein Spielabbild (.iso) auf das Handy.\n"
+      L"1. Kopiere die App und dein Spielabbild (.iso oder .chd) auf das Handy.\n"
       L"2. Tippe die App auf dem Handy in „Dateien“ an und erlaube die Installation.\n"
       L"3. Öffne die App und wähle dort dein Spielabbild.\n"
       L"Spätere Versionen von diesem PC lassen sich einfach darüber installieren.",
       L"The Android app is ready: " APK_NAME L"\n"
-      L"1. Copy the app and your game image (.iso) to the phone.\n"
+      L"1. Copy the app and your game image (.iso or .chd) to the phone.\n"
       L"2. Tap the app in \"Files\" on the phone and allow the installation.\n"
       L"3. Open the app and choose your game image there.\n"
       L"Later versions built on this PC simply install over it." },
@@ -620,9 +619,8 @@ static int do_install(void) {
     g_fail_step = NULL;
     if (g_win && FindWindowW(L"EverybodysTennisRecomp", NULL)) return fail(T(S_INSTALL), T(S_ERR_RUNNING));
     // space: the image copy (unless already there) plus about 0.3 GB
-    int chd = has_ext(g_iso, L".chd");
     swprintf(p, MAX_PATH, L"%ls\\data\\disc.iso", g_dir);
-    double need_win = g_win ? 0.3 + (file_exists(p) && !_wcsicmp(p, g_iso) ? 0 : 1.5) : 0, need_apk = g_android ? (chd ? 1.6 : 0.1) : 0;
+    double need_win = g_win ? 0.3 + (file_exists(p) && !_wcsicmp(p, g_iso) ? 0 : 1.5) : 0, need_apk = g_android ? 0.1 : 0;
     for (int i = 0; i < 2; i++) {
         const wchar_t *d = i ? g_apkdir : g_dir;
         double need = i ? need_apk : need_win;
@@ -706,14 +704,6 @@ static int do_install(void) {
         status(T(S_ST_APK));
         if (!link_program(1, L"libgame.so")) return 0;
         if (!make_apk(py)) return 0;
-        if (chd) {  // the phone needs the plain image
-            status(T(S_ST_APK_ISO));
-            swprintf(q, MAX_PATH, L"%ls\\EverybodysTennis.iso", g_apkdir);
-            if (g_win) {
-                BOOL cancel = FALSE;
-                if (!CopyFileExW(iso, q, NULL, NULL, &cancel, 0)) return fail(T(S_ST_APK_ISO), T(S_ERR_WRITE));
-            } else if (!MoveFileExW(iso, q, MOVEFILE_COPY_ALLOWED | MOVEFILE_REPLACE_EXISTING)) return fail(T(S_ST_APK_ISO), T(S_ERR_WRITE));
-        }
     }
     if (!g_win) { progress(100); logw(L"done"); return 1; }
 

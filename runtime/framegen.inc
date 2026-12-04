@@ -1,7 +1,7 @@
 // Generated pictures between two game pictures (30 -> 60 per second), included by render_vk.inc.
 // Uses the compute shaders in the user's own copy of Lossless.dll (Lossless Scaling, sold on Steam). The file is
-// only read as data and its shaders are translated when the game starts (dxbc.inc): none of its code runs, and
-// nothing from it is part of this project. Optional, off by default.
+// only read as data: its ready Vulkan shaders are used, or (older versions) its shaders are translated when the game
+// starts (dxbc.inc). None of its program code runs, and nothing from it is part of this project. Optional, off by default.
 // Steps per game picture: brightness pyramid (255), features (267-270), then motion search from coarse to
 // fine (275-279 differences over time, 257/259-262 motion, 257/263-266 and 258/271-274 refinement), picture (256).
 
@@ -31,6 +31,7 @@ static const uint8_t *g_fg_map;
 static uint64_t g_fg_serial;     // the work that fills it
 static int g_fg_w, g_fg_h, g_fg_fc, g_fg_newfc, g_fg_wait, g_fg_have;
 static float g_fg_inv, g_fg_ts = 0.5f;
+int g_fg_rest;                   // no generated pictures for now: the phone cannot keep up
 int g_fg_active, g_fg_shown;     // pictures are being generated; pictures shown so far
 double g_fg_hz = 60;
 static int g_fg_n, g_fg_next;    // pictures per game picture; the next one to show (n = the game's own)
@@ -60,7 +61,8 @@ int fg_dll_path(char *out, int n) {
     return fg_exists(out);
 #endif
 }
-int fg_failed(void) { return g_fg_state < 0; }
+static int g_fg_dead;            // far too slow on this graphics chip or driver: off until the next start
+int fg_failed(void) { return g_fg_state < 0 || g_fg_dead; }
 
 typedef struct { const uint8_t *d; size_t n; uint32_t sec; int nsec; uint32_t res; } FgPe;
 static uint32_t pe_u(const FgPe *p, size_t o, int bytes) {
@@ -103,6 +105,54 @@ static const uint8_t *pe_resource(const uint8_t *d, size_t n, uint32_t id, size_
     if (o >= n || len > n - o) return NULL;
     *size = len;
     return d + o;
+}
+
+// Newer versions of the DLL also hold each step as a ready Vulkan shader (SPIR-V): resource id + 98 (id + 49 is a
+// 16 bit variant, used where the driver can). These run much faster on some drivers (Turnip) than our own translation. They number
+// their inputs differently: constants 0, samplers 16.., textures 32.., outputs 48... This changes them to our layout
+// (dxbc.inc), with the constants as push constants. NULL: the shader does not fit, use the translation.
+static uint32_t *fg_spirv_fix(const uint8_t *res, size_t len, size_t *bytes) {
+    if (len < 20 || len % 4 || len > (1u << 20)) return NULL;
+    size_t n = len / 4;
+    uint32_t *w = malloc(len), *o = malloc(len);
+    if (!w || !o) { free(w); free(o); return NULL; }
+    memcpy(w, res, len);
+    int ok = w[0] == 0x07230203 && w[1] == 0x00010000;  // SPIR-V 1.0
+    uint32_t cb = 0;  // the constants
+    for (size_t i = 5; ok && i < n;) {
+        uint32_t op = w[i] & 0xFFFF, k = w[i] >> 16;
+        if (!k || i + k > n) { ok = 0; break; }
+        if (op == 59 && k >= 4 && w[i + 3] == 2) { if (cb) ok = 0; cb = w[i + 2]; }  // OpVariable, Uniform
+        if (op == 17 && k == 2 && w[i + 1] != 1 && w[i + 1] != 49 && w[i + 1] != 50 && !(w[i + 1] == 56 && vk_wwf) && !(w[i + 1] == 9 && vk_f16)) ok = 0;  // capabilities
+        if (op == 10) ok = 0;  // extensions
+        if (op == 11 && (k < 6 || memcmp(&w[i + 2], "GLSL.std.450", 13))) ok = 0;  // only the usual maths set
+        i += k;
+    }
+    size_t m = 5;
+    memcpy(o, w, 20);
+    for (size_t i = 5; ok && i < n;) {
+        uint32_t op = w[i] & 0xFFFF, k = w[i] >> 16;
+        int keep = 1;
+        if (op == 71 && k == 4 && w[i + 2] == 34) {  // descriptor set
+            if (w[i + 3] != 0) ok = 0;
+            keep = w[i + 1] != cb;
+        } else if (op == 71 && k == 4 && w[i + 2] == 33) {  // binding
+            uint32_t b = w[i + 3];
+            if (w[i + 1] == cb) keep = 0;
+            else if (b >= 48 && b < 48 + 7) w[i + 3] = 12 + b - 48;
+            else if (b >= 32 && b < 32 + 12) w[i + 3] = b - 32;
+            else if (b >= 16 && b < 16 + 2) w[i + 3] = 20 + b - 16;
+            else ok = 0;
+        } else if ((op == 32 && k == 4 && w[i + 2] == 2) || (op == 59 && k >= 4 && w[i + 3] == 2)) {
+            w[i + (op == 32 ? 2 : 3)] = 9;  // Uniform -> PushConstant
+        } else if (op == 59 && k >= 4 && w[i + 3] == 12) ok = 0;  // storage buffers: not in our layout
+        if (keep) { memcpy(o + m, w + i, k * 4); m += k; }
+        i += k;
+    }
+    free(w);
+    if (!ok) { free(o); return NULL; }
+    *bytes = m * 4;
+    return o;
 }
 
 // ---------------------------------------------------------------- shaders and pictures
@@ -173,17 +223,29 @@ static int fg_load(void) {
         fclose(f);
     }
     if (!d) { log_msg("framegen: Lossless.dll cannot be read"); return 0; }
+    int ready = 0, half = 0;  // steps that use the DLL's own Vulkan shaders, of them with 16 bit maths
     for (uint32_t id = 255; id <= 279; id++) {
-        uint8_t fmt[8];  // formats of the pictures written: 2 16 bit float, 4 8 bit
-        memset(fmt, id == 262 || id == 266 || id == 274 || (id == 256 && g_hdr_chain) ? 2 : 4, sizeof(fmt));
-        size_t len = 0, bytes = 0;
-        const uint8_t *res = pe_resource(d, (size_t)n, id, &len);
-        uint8_t *copy = res ? malloc(len + 4) : NULL;  // aligned
-        if (copy) memcpy(copy, res, len);
-        uint32_t *spv = copy ? dxbc_to_spirv(copy, len, fmt, &bytes) : NULL;
-        free(copy);
         VkResult r = VK_ERROR_UNKNOWN;
-        if (spv) {
+        for (int v = vk_f16 ? 2 : 1; v >= 0 && r != VK_SUCCESS; v--) {  // the DLL's 16 bit, 32 bit shader, our translation
+            int own = v > 0;
+            size_t len = 0, bytes = 0;
+            uint32_t *spv = NULL;
+            if (own) {
+                const uint8_t *res = pe_resource(d, (size_t)n, id + (v == 2 ? 49 : 98), &len);
+                spv = res ? fg_spirv_fix(res, len, &bytes) : NULL;
+            } else {
+                uint8_t fmt[8];  // formats of the pictures written: 2 16 bit float, 4 8 bit
+                memset(fmt, id == 262 || id == 266 || id == 274 || (id == 256 && g_hdr_chain) ? 2 : 4, sizeof(fmt));
+                const uint8_t *res = pe_resource(d, (size_t)n, id, &len);
+                uint8_t *copy = res ? malloc(len + 4) : NULL;  // aligned
+                if (copy) memcpy(copy, res, len);
+                spv = copy ? dxbc_to_spirv(copy, len, fmt, &bytes) : NULL;
+                free(copy);
+            }
+            if (!spv) {
+                if (own) log_msg("framegen: step %u: the DLL has no %d bit shader that fits", id, v == 2 ? 16 : 32);
+                continue;
+            }
             VkShaderModuleCreateInfo mi = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
             mi.codeSize = bytes; mi.pCode = spv;
             VkShaderModule m = 0;
@@ -197,6 +259,8 @@ static int fg_load(void) {
                 p_vkDestroyShaderModule(vkd, m, NULL);
             }
             free(spv);
+            if (r == VK_SUCCESS) { ready += own; half += v == 2; }
+            else if (own) log_msg("framegen: step %u: the DLL's own shader (%d bit) does not fit (%d)", id, v == 2 ? 16 : 32, (int)r);
         }
         if (r != VK_SUCCESS) {
             log_msg("framegen: this version of Lossless.dll does not fit (part %u)", id);
@@ -207,7 +271,7 @@ static int fg_load(void) {
     }
     free(d);
     vk_cache_save();
-    log_msg("framegen: ready after %d ms (%s)", (int)(fg_now() - t0), path);
+    log_msg("framegen: ready after %d ms, %d of 25 steps with the DLL's own Vulkan shaders, %d of them 16 bit (%s)", (int)(fg_now() - t0), ready, half, path);
     g_fg_state = 1;
     return 1;
 }
@@ -313,6 +377,47 @@ static VkDescriptorSet fg_set(int id, FgIm **l, int ni, int no) {
     p_vkUpdateDescriptorSets(vkd, (uint32_t)(n + 2), w, 0, NULL);
     return s->s;
 }
+// every few seconds: how long each step takes on the graphics chip, written to the log (shows which shader is slow
+// with a driver)
+#define FGP 64
+static VkQueryPool g_fgp_pool;
+static int g_fgp_state, g_fgp_n, g_fgp_id[FGP];   // state 0 waiting, 1 measuring, 2 measured
+static double g_fgp_t;
+static void fg_probe(void) {
+    double now = fg_now();
+    if (!vk_qp) return;
+    if (!g_fgp_pool) {
+        VkQueryPoolCreateInfo qc = { VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO };
+        qc.queryType = VK_QUERY_TYPE_TIMESTAMP; qc.queryCount = 2 * FGP;
+        if (p_vkCreateQueryPool(vkd, &qc, NULL, &g_fgp_pool) != VK_SUCCESS) { vk_qp = 0; return; }
+        g_fgp_t = now;
+    }
+    if (g_fgp_state == 1 && (g_fgp_n >= FGP || now - g_fgp_t > 2000)) { g_fgp_state = 2; g_fgp_t = now; }
+    if (g_fgp_state == 2 && now - g_fgp_t > 1500) {
+        static uint64_t t[2 * FGP];
+        if (g_fgp_n && p_vkGetQueryPoolResults(vkd, g_fgp_pool, 0, (uint32_t)g_fgp_n * 2, sizeof(t), t, 8, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) return;
+        double ms[280] = { 0 }, all = 0;
+        int cnt[280] = { 0 };
+        for (int i = 0; i < g_fgp_n; i++) {
+            double d = t[2 * i + 1] > t[2 * i] ? (double)(t[2 * i + 1] - t[2 * i]) * vk_lim.timestampPeriod / 1e6 : 0;
+            ms[g_fgp_id[i]] += d; cnt[g_fgp_id[i]]++; all += d;
+        }
+        char line[512];
+        int p = snprintf(line, sizeof(line), "framegen steps: %d measured, %.1f ms in all; slowest:", g_fgp_n, all);
+        for (int k = 0; k < 6; k++) {
+            int best = -1;
+            for (int i = 0; i < 280; i++) if (cnt[i] && (best < 0 || ms[i] > ms[best])) best = i;
+            if (best < 0) break;
+            p += snprintf(line + p, sizeof(line) - (size_t)p, " %d: %.2f ms (%dx)", best, ms[best], cnt[best]);
+            cnt[best] = 0;
+        }
+        if (g_fgp_n) log_msg("%s", line);
+        if (all > 80) { g_fg_dead = 1; log_msg("framegen: far too slow here (%.0f ms for %d steps), off until the next start", all, g_fgp_n); }
+        g_fgp_state = 0; g_fgp_t = now;
+    }
+    if (g_fgp_state == 0 && now - g_fgp_t > 5000) { g_fgp_state = 1; g_fgp_n = 0; g_fgp_t = now; }
+}
+
 static void fg_run(int id, FgIm **l, int ni, int no, int tg, int first, int first_s) {
     VkCommandBuffer cb = vk_f()->cmd;
     vk_end_pass();
@@ -322,7 +427,13 @@ static void fg_run(int id, FgIm **l, int ni, int no, int tg, int first, int firs
     p_vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_fg_cs[id]);
     p_vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_fg_pl, 0, 1, &s, 0, NULL);
     p_vkCmdPushConstants(cb, g_fg_pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
+    int probe = g_fgp_state == 1 && g_fgp_n < FGP;
+    if (probe) {
+        if (!g_fgp_n) p_vkCmdResetQueryPool(cb, g_fgp_pool, 0, 2 * FGP);
+        p_vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_fgp_pool, (uint32_t)g_fgp_n * 2);
+    }
     p_vkCmdDispatch(cb, (uint32_t)((l[ni]->w + tg - 1) / tg), (uint32_t)((l[ni]->h + tg - 1) / tg), 1);
+    if (probe) { p_vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_fgp_pool, (uint32_t)g_fgp_n * 2 + 1); g_fgp_id[g_fgp_n++] = id; }
     VkMemoryBarrier mb = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT };
     p_vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
 }
@@ -457,9 +568,10 @@ static int fg_pick(void) {
 static int vk_fg_step(uint32_t fb, int stride, int fmt, int *n, VImg **src) {
     static int shown, gen0;
     static uint64_t t_log;
-    int fg = g_cfg.framegen && !g_gpu_novsync && fg_load();
+    int fg = g_cfg.framegen && !g_gpu_novsync && !g_fg_rest && !g_fg_dead && fg_load();
     g_fg_pending = 0;
     if (!fg) { g_fg_have = g_fg_active = g_fg_wait = g_fg_flip = 0; return 0; }
+    fg_probe();
     if (g_fg_flip || !g_fg_active) {
         *src = vk_display_source(fb, stride, fmt, n);
         if (g_cfg.fxaa) *src = vk_fxaa_pass(*src, *n);
@@ -475,7 +587,10 @@ static int vk_fg_step(uint32_t fb, int stride, int fmt, int *n, VImg **src) {
     fg_promote(0);
     if (!g_fg_active) return 0;
     if (!fg_pick()) return 2;
-    if (g_fg_next < g_fg_n) { fg_generate((float)g_fg_next / g_fg_n); *src = &fg_out.v; }
+    if (g_fg_next < g_fg_n) {
+        fg_generate((float)g_fg_next / g_fg_n);
+        *src = &fg_out.v;
+    }
     else *src = &fg_in[g_fg_fc % 3].v;
     *n = g_fg_w / 480;
     g_fg_next++;

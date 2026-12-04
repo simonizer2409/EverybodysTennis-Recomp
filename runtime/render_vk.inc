@@ -73,7 +73,7 @@ typedef struct {
     VChunk ch[MAX_CHUNKS];
     int nch, curch;
     VkDescriptorPool pool[MAX_POOLS];
-    int npool, curpool, poolused;
+    int npool, curpool, poolused, nset;
     VSet set[SET_HASH];
     VTrash *trash;
     int ntrash, captrash;
@@ -86,7 +86,8 @@ static VkQueue vkq;
 static uint32_t vkqf;
 static VkPhysicalDeviceMemoryProperties vk_memp;
 static VkPhysicalDeviceLimits vk_lim;
-static int vk_dual, vk_aniso_ok, vk_compute;
+static int vk_dual, vk_aniso_ok, vk_compute, vk_wwf;  // vk_wwf: shaders may write pictures without naming the format
+static int vk_f16;               // shaders may use 16 bit maths
 static VkFormat vk_depth_fmt;
 static VkCommandPool vk_cpool;
 static VkDescriptorSetLayout vk_dsl;
@@ -99,6 +100,7 @@ static VkRenderPass vk_pass;       // the pass being recorded (0: none)
 static VkFramebuffer vk_pass_fb;
 static int vk_pass_w, vk_pass_h;   // the part of the picture it covers
 static VkPipeline vk_bound;
+static VkBuffer vk_vb_bound;       // vertices of the game (vk_draw_run)
 static VkSurfaceKHR vk_surf;
 static VkSwapchainKHR vk_sc;
 static VkFormat vk_sc_fmt;
@@ -130,6 +132,11 @@ static uint32_t vk_memtype(uint32_t bits, VkMemoryPropertyFlags want) {
     return ~0u;
 }
 
+// what a picture costs, for the log
+static struct { int miss, changed, imgs, sets, pipes, draws, passes, waits; double kb, gpu_wait, acquire, present, pipe_ms; } vk_st;
+static double vk_ms_now(void) { return (double)kernel_time_us() / 1000.0; }
+double g_vk_wait_ms;               // waiting for the graphics card or the screen so far
+
 // ---------------------------------------------------------------- frames
 
 static VFrame *vk_f(void) { return &vk_fr[vk_fi]; }
@@ -141,6 +148,12 @@ static void vk_img_destroy(VImg *m) {
 }
 static void vk_trash(const VImg *m, VkFramebuffer fb) {
     VFrame *f = vk_f();
+    if (m && m->view)  // sets with this picture must not be found again
+        for (int k = 0; k < VK_FRAMES; k++)
+            for (int i = 0; i < SET_HASH; i++) {
+                VSet *s = &vk_fr[k].set[i];
+                if (s->view == m->view || s->view2 == m->view) s->smp = 0;
+            }
     if (f->ntrash == f->captrash) { f->captrash = f->captrash ? f->captrash * 2 : 64; f->trash = realloc(f->trash, sizeof(VTrash) * (size_t)f->captrash); }
     VTrash *t = &f->trash[f->ntrash++];
     memset(t, 0, sizeof(*t));
@@ -160,14 +173,28 @@ static void vk_time_read(VFrame *f) {
     static uint64_t fr;
     DWORD now = GetTickCount();
     if (now - last < 5000) return;
-    if (last && g_gpu_frame > fr) log_msg("gpu: %.2f ms per picture", vk_gpu_ms / (double)(g_gpu_frame - fr));
+    double n = (double)(g_gpu_frame - fr);
+    if (last && n > 0) {
+        log_msg("gpu: %.2f ms per picture", vk_gpu_ms / n);
+        log_msg("gpu: per picture %.1f draws, %.1f passes, %.1f new and %.1f changed textures, %.0f KB, %.1f images, %.1f sets, %.2f waits; "
+                "waiting %.2f ms for the card, %.2f for the screen, %.2f to show; %d pipelines %.0f ms", vk_st.draws / n, vk_st.passes / n, vk_st.miss / n,
+                vk_st.changed / n, vk_st.kb / n, vk_st.imgs / n, vk_st.sets / n, vk_st.waits / n, vk_st.gpu_wait / n, vk_st.acquire / n, vk_st.present / n,
+                vk_st.pipes, vk_st.pipe_ms);
+    }
+    memset(&vk_st, 0, sizeof(vk_st));
     last = now; fr = g_gpu_frame; vk_gpu_ms = 0;
 }
 
 static void vk_begin(void) {
     if (vk_rec) return;
     VFrame *f = vk_f();
-    if (f->pending) { vk_check(p_vkWaitForFences(vkd, 1, &f->fence, VK_TRUE, 5000000000ull), "waiting for a frame"); f->pending = 0; }
+    if (f->pending) {
+        double t = vk_ms_now();
+        vk_check(p_vkWaitForFences(vkd, 1, &f->fence, VK_TRUE, 5000000000ull), "waiting for a frame");
+        f->pending = 0;
+        t = vk_ms_now() - t;
+        vk_st.gpu_wait += t; g_vk_wait_ms += t;
+    }
     if (vk_qp) vk_time_read(f);
     p_vkResetFences(vkd, 1, &f->fence);
     for (int i = 0; i < f->ntrash; i++) {
@@ -179,9 +206,12 @@ static void vk_begin(void) {
     f->serial = ++serial;
     for (int i = 0; i < f->nch; i++) f->ch[i].pos = 0;
     f->curch = 0;
-    for (int i = 0; i < f->npool; i++) p_vkResetDescriptorPool(vkd, f->pool[i], 0);
-    f->curpool = f->poolused = 0;
-    memset(f->set, 0, sizeof(f->set));
+    // the sets are kept: most pictures need the same ones again
+    if (f->nset > SET_HASH / 2) {
+        for (int i = 0; i < f->npool; i++) p_vkResetDescriptorPool(vkd, f->pool[i], 0);
+        f->curpool = f->poolused = f->nset = 0;
+        memset(f->set, 0, sizeof(f->set));
+    }
     VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     p_vkBeginCommandBuffer(f->cmd, &bi);
@@ -192,6 +222,7 @@ static void vk_begin(void) {
     }
     vk_rec = 1;
     vk_bound = 0;
+    vk_vb_bound = 0;
 }
 
 static void vk_end_pass(void) {
@@ -217,11 +248,36 @@ static void vk_submit(VkSemaphore wait, VkSemaphore done, int wait_idle) {
     vk_check(p_vkQueueSubmit(vkq, 1, &si, f->fence), "submit");
     f->pending = 1;
     vk_rec = 0;
-    if (wait_idle) { vk_check(p_vkWaitForFences(vkd, 1, &f->fence, VK_TRUE, 5000000000ull), "waiting"); f->pending = 0; }
+    if (wait_idle) {
+        double t = vk_ms_now();
+        vk_check(p_vkWaitForFences(vkd, 1, &f->fence, VK_TRUE, 5000000000ull), "waiting");
+        f->pending = 0;
+        t = vk_ms_now() - t;
+        vk_st.waits++; vk_st.gpu_wait += t; g_vk_wait_ms += t;
+    }
     else vk_fi = (vk_fi + 1) % VK_FRAMES;
 }
 
 // memory of the frame for vertices, constants and uploads
+static VkBuffer vk_rb_buf;
+static const uint8_t *vk_rb_map;
+static void vk_rb_make(void) {  // reading from ordinary shared memory is slow on phones
+    if (vk_rb_map) return;
+    VkBufferCreateInfo bi = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+    bi.size = 512 * 512 * 4; bi.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    vk_check(p_vkCreateBuffer(vkd, &bi, NULL, &vk_rb_buf), "create buffer");
+    VkMemoryRequirements mr;
+    p_vkGetBufferMemoryRequirements(vkd, vk_rb_buf, &mr);
+    VkMemoryPropertyFlags c = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    VkMemoryAllocateInfo ai = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
+    ai.allocationSize = mr.size;
+    ai.memoryTypeIndex = vk_memtype(mr.memoryTypeBits, c | VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+    if (ai.memoryTypeIndex == ~0u) ai.memoryTypeIndex = vk_memtype(mr.memoryTypeBits, c);
+    VkDeviceMemory mem;
+    vk_check(p_vkAllocateMemory(vkd, &ai, NULL, &mem), "allocate memory");
+    p_vkBindBufferMemory(vkd, vk_rb_buf, mem, 0);
+    vk_check(p_vkMapMemory(vkd, mem, 0, VK_WHOLE_SIZE, 0, (void **)&vk_rb_map), "map memory");
+}
 static void *vk_alloc(VkDeviceSize size, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off) {
     VFrame *f = vk_f();
     for (;; f->curch++) {
@@ -253,6 +309,7 @@ static void *vk_alloc(VkDeviceSize size, VkDeviceSize align, VkBuffer *buf, VkDe
 
 static int vk_img_make(VImg *m, int w, int h, VkFormat fmt, VkImageUsageFlags use, int samples) {
     memset(m, 0, sizeof(*m));
+    vk_st.imgs++;
     m->w = w; m->h = h; m->fmt = fmt;
     m->asp = use & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
     VkImageCreateInfo ci = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
@@ -325,6 +382,7 @@ static void vk_upload(VImg *m, const uint32_t *px, int stride, int y0, int rows,
     VkBuffer b;
     VkDeviceSize off;
     uint8_t *d = vk_alloc((VkDeviceSize)m->w * 4 * rows, 16, &b, &off);
+    vk_st.kb += m->w * 4.0 * rows / 1024;
     for (int y = 0; y < rows; y++) memcpy(d + (size_t)y * m->w * 4, px + (size_t)(y0 + y) * stride, (size_t)m->w * 4);
     VkBufferImageCopy c = { 0 };
     c.bufferOffset = off;
@@ -423,6 +481,7 @@ static void vk_begin_pass(VkRenderPass p, VkRenderPass use, VkFramebuffer fb, in
 #endif
     if (clear) { bi.clearValueCount = (uint32_t)clear; bi.pClearValues = z; }
     p_vkCmdBeginRenderPass(vk_f()->cmd, &bi, VK_SUBPASS_CONTENTS_INLINE);
+    vk_st.passes++;
     vk_pass = p;
     vk_pass_fb = fb;
     vk_pass_w = w; vk_pass_h = h;
@@ -479,7 +538,9 @@ static VkPipeline vk_get_pipe(const VPipeKey *k) {
     ci.layout = vk_pl; ci.renderPass = k->pass;
     VPipe *q = &vk_pipes[vk_npipes];
     q->k = *k;
+    double t0 = vk_ms_now();
     vk_check(p_vkCreateGraphicsPipelines(vkd, vk_pcache, 1, &ci, NULL, &q->p), "create pipeline");
+    vk_st.pipes++; vk_st.pipe_ms += vk_ms_now() - t0;
     last = vk_npipes++;
     return q->p;
 }
@@ -511,7 +572,8 @@ static void vk_bind(VkImageView view, VkSampler smp, VkBuffer ub, uint32_t uoff)
     VkDescriptorSetAllocateInfo ai = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
     ai.descriptorPool = f->pool[f->curpool]; ai.descriptorSetCount = 1; ai.pSetLayouts = &vk_dsl;
     vk_check(p_vkAllocateDescriptorSets(vkd, &ai, &s->set), "allocate descriptor set");
-    f->poolused++;
+    f->poolused++; f->nset++;
+    vk_st.sets++;
     s->view = view; s->view2 = view2; s->smp = smp; s->buf = ub;
     VkDescriptorBufferInfo bi = { ub, 0, sizeof(MainCB) };
     VkDescriptorImageInfo ii = { smp, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
@@ -553,6 +615,7 @@ static void vk_quad(VkRenderPass pass, int samples, int shader, VkImageView src,
     float bf[4] = { 0, 0, 0, 0 };
     p_vkCmdSetBlendConstants(f->cmd, bf);
     p_vkCmdBindVertexBuffers(f->cmd, 0, 1, &vb, &vo);
+    vk_vb_bound = 0;
     vk_bind(src, vk_smp[(linear ? 1 : 0) | 6], ub, (uint32_t)uo);
     p_vkCmdDraw(f->cmd, 4, 1, 0, 0);
 }
@@ -701,11 +764,10 @@ static void vk_download(VRT *r) {
     VImg *src = &r->tex;
     if (g_gpu_res > 1 || r->tex.fmt != VK_RTF) { vk_blit(&vk_native, 1, VS_DOWN, &r->tex, 0, -1, 1, 0, 1, 1, (float)g_gpu_res); src = &vk_native; }
     vk_to(src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    VkBuffer b;
-    VkDeviceSize off;
-    const uint8_t *map = vk_alloc(512 * 4 * (VkDeviceSize)r->rows, 16, &b, &off);
+    vk_rb_make();
+    VkBuffer b = vk_rb_buf;
+    const uint8_t *map = vk_rb_map;
     VkBufferImageCopy c = { 0 };
-    c.bufferOffset = off;
     c.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; c.imageSubresource.layerCount = 1;
     c.imageExtent.width = 512; c.imageExtent.height = (uint32_t)r->rows; c.imageExtent.depth = 1;
     p_vkCmdCopyImageToBuffer(vk_f()->cmd, src->img, src->lay, b, 1, &c);
@@ -728,7 +790,7 @@ static void vk_download(VRT *r) {
 // ---------------------------------------------------------------- textures
 
 typedef struct {
-    uint64_t key, data_hash, checked, used_frame, born;
+    uint64_t key, checked, used_frame, born, hash[32];  // hash: of 32 strips (vk_tex_strips)
     int w, h, used, changed, up;
     VImg tex, big;
 } VTex;
@@ -741,6 +803,23 @@ static void vk_big_free(VTex *e) {
     vk_big_bytes -= (size_t)e->w * e->up * e->h * e->up * 4;
     vk_img_free(&e->big);
     e->up = 0;
+}
+// Textures are compared in strips: some are declared larger than they are, and what lies behind changes all the time.
+// Returns the range of rows that changed (0: none).
+static int vk_tex_strips(VTex *e, const uint8_t *p, size_t bytes, int h, int *lo, int *hi) {
+    int rows = (h + 31) / 32;
+    rows = (rows + 7) / 8 * 8;
+    size_t line = bytes / (size_t)h;
+    *lo = h; *hi = 0;
+    for (int y = 0, i = 0; y < h; y += rows, i++) {
+        size_t from = line * (size_t)y, to = y + rows < h ? line * (size_t)(y + rows) : bytes;
+        uint64_t v = hash_mem(p + from, to - from);
+        if (v == e->hash[i]) continue;
+        e->hash[i] = v;
+        if (y < *lo) *lo = y;
+        *hi = y + rows < h ? y + rows : h;
+    }
+    return *hi;
 }
 static VTex *vk_tex_lookup(const DS *st, float *texs) {
     static const int bits[16] = { 16, 16, 16, 32, 4, 8, 16, 32, 4, 8, 8, 16, 16, 16, 16, 16 };
@@ -766,17 +845,19 @@ static VTex *vk_tex_lookup(const DS *st, float *texs) {
         e->used_frame = g_gpu_frame;
         if (e->checked != g_gpu_frame) {  // contents are checked once per frame
             e->checked = g_gpu_frame;
-            uint64_t dh = hash_mem(ADDR(k.addr), bytes);
-            if (dh != e->data_hash) {
-                e->data_hash = dh;
+            int lo, hi;
+            if (vk_tex_strips(e, ADDR(k.addr), bytes, h, &lo, &hi)) {
                 e->changed++;
+                vk_st.changed++;
+                if (g_debug) { static int cnt; if (cnt++ % 200 == 0) log_msg("gpu: texture %08X %dx%d bufw %d fmt %d swz %d changed, rows %d to %d", k.addr, w, h, k.bufw, k.fmt, k.swz, lo, hi); }
                 vk_big_free(e);
-                tex_decode(st, w, h);
-                vk_upload(&e->tex, g_tex_buf, w, 0, h, 1);
+                tex_decode_rows(st, w, lo, hi);
+                vk_upload(&e->tex, g_tex_buf, w, lo, hi - lo, 1);
             }
         }
         return vk_tex_last = e;
     }
+    vk_st.miss++;
     if (lru < 0) {
         lru = 0;
         for (int i = 1; i < MAX_VTEX; i++) if (vk_tex[i].used_frame < vk_tex[lru].used_frame) lru = i;
@@ -792,7 +873,8 @@ static VTex *vk_tex_lookup(const DS *st, float *texs) {
     tex_decode(st, w, h);
     vk_upload(&e->tex, g_tex_buf, w, 0, h, 1);
     e->used = 1; e->key = key; e->w = w; e->h = h;
-    e->data_hash = hash_mem(ADDR(k.addr), bytes);
+    int lo, hi;
+    vk_tex_strips(e, ADDR(k.addr), bytes, h, &lo, &hi);
     e->checked = e->used_frame = e->born = g_gpu_frame;
     return vk_tex_last = e;
 }
@@ -1021,12 +1103,13 @@ static void vk_draw_run(const DS *st, int first, int count) {
     p_vkCmdSetBlendConstants(f->cmd, bf);
     VkBuffer vb, ub;
     VkDeviceSize vo, uo;
-    memcpy(vk_alloc(sizeof(GV) * (size_t)count, 16, &vb, &vo), vk_gv + first, sizeof(GV) * (size_t)count);
+    memcpy(vk_alloc(sizeof(GV) * (size_t)count, sizeof(GV), &vb, &vo), vk_gv + first, sizeof(GV) * (size_t)count);
     memcpy(vk_alloc(sizeof(cb), vk_lim.minUniformBufferOffsetAlignment, &ub, &uo), &cb, sizeof(cb));
-    p_vkCmdBindVertexBuffers(f->cmd, 0, 1, &vb, &vo);
+    if (vb != vk_vb_bound) { VkDeviceSize zero = 0; p_vkCmdBindVertexBuffers(f->cmd, 0, 1, &vb, &zero); vk_vb_bound = vb; }
     int si = (st->linear || big ? 1 : 0) | (st->wrap_u ? 0 : 2) | (st->wrap_v ? 0 : 4);
     vk_bind(textured ? tex->view : vk_white.view, textured && st->linear && g_cfg.aniso && vk_aniso_ok ? vk_aniso_sampler(si) : vk_smp[si], ub, (uint32_t)uo);
-    p_vkCmdDraw(f->cmd, (uint32_t)count, 1, 0, 0);
+    p_vkCmdDraw(f->cmd, (uint32_t)count, 1, (uint32_t)(vo / sizeof(GV)), 0);
+    vk_st.draws++;
     if (rt->has_ms) {
         rt->ss_valid = 0;
         if (rt->cols > rt->msw) rt->msw = rt->cols;
@@ -1317,6 +1400,7 @@ static VImg *vk_fxaa_pass(VImg *src, int n) {
 
 int g_gpu_novsync;
 static void vk_cache_save(void);
+static int vk_cache_pipes;
 #include "framegen.inc"
 
 // x, y, w, h: place in the window; w = 0: the whole window
@@ -1329,6 +1413,8 @@ static void vk_present(uint32_t fb, int stride, int fmt, int x, int y, int w, in
     VImg *src = still;
     if (!still) full = vk_fg_step(fb, stride, fmt, &n, &src);
     if (full == 2) return;      // the next picture is not due yet
+    static DWORD saved;
+    if (g_gpu_novsync && vk_npipes > vk_cache_pipes && GetTickCount() - saved > 10000) { saved = GetTickCount(); vk_cache_save(); }  // while the game loads
     if (!src && !full) {
         src = vk_display_source(fb, stride, fmt, &n);
         if (g_cfg.fxaa) src = vk_fxaa_pass(src, n);
@@ -1354,7 +1440,10 @@ static void vk_present(uint32_t fb, int stride, int fmt, int x, int y, int w, in
     }
     VFrame *f = vk_f();
     uint32_t idx = 0;
+    double t0 = vk_ms_now();
     VkResult r = p_vkAcquireNextImageKHR(vkd, vk_sc, 1000000000ull, f->acq, VK_NULL_HANDLE, &idx);
+    t0 = vk_ms_now() - t0;
+    vk_st.acquire += t0; g_vk_wait_ms += t0;
     if (r == VK_ERROR_OUT_OF_DATE_KHR) { vk_sc_old = 1; vk_skip(); return; }
     if (r == VK_ERROR_SURFACE_LOST_KHR) { vk_submit(0, 0, 1); vk_surface_destroy(); g_gpu_frame++; return; }
     if (r == VK_TIMEOUT || r == VK_NOT_READY) { vk_skip(); return; }
@@ -1412,7 +1501,9 @@ static void vk_present(uint32_t fb, int stride, int fmt, int x, int y, int w, in
     if (meas) hdr_measure(meas, W, H);
     VkPresentInfoKHR pi = { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
     pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &done; pi.swapchainCount = 1; pi.pSwapchains = &vk_sc; pi.pImageIndices = &idx;
+    t0 = vk_ms_now();
     r = p_vkQueuePresentKHR(vkq, &pi);
+    vk_st.present += vk_ms_now() - t0;
     if (r == VK_ERROR_OUT_OF_DATE_KHR) vk_sc_old = 1;
     else if (r == VK_ERROR_SURFACE_LOST_KHR) vk_surface_destroy();
     g_gpu_frame++;
@@ -1431,6 +1522,7 @@ static VkShaderModule vk_module(const uint32_t *code, size_t size) {
 // compiled shaders are kept in a file: the ones of the frame generation take seconds. The driver refuses the file
 // if it is from another driver or graphics card.
 static size_t vk_cache_size;
+static int vk_cache_pipes;
 static void vk_cache_path(char *p, size_t n) { snprintf(p, n, "%s\\shaders.cache", io_root()); }
 static void vk_cache_load(void) {
     char path[MAX_PATH];
@@ -1460,6 +1552,7 @@ static void vk_cache_load(void) {
     free(d);
 }
 static void vk_cache_save(void) {
+    vk_cache_pipes = vk_npipes;
     size_t n = 0;
     char path[MAX_PATH];
     if (p_vkGetPipelineCacheData(vkd, vk_pcache, &n, NULL) != VK_SUCCESS || n <= vk_cache_size) return;
@@ -1504,6 +1597,9 @@ int vk_init(void) {
     }
     VkApplicationInfo ai = { VK_STRUCTURE_TYPE_APPLICATION_INFO };
     ai.pApplicationName = "TennisRecomp"; ai.apiVersion = VK_API_VERSION_1_0;
+    PFN_vkEnumerateInstanceVersion iver = (PFN_vkEnumerateInstanceVersion)p_gipa(NULL, "vkEnumerateInstanceVersion");
+    uint32_t inst_ver = VK_API_VERSION_1_0;
+    if (iver && iver(&inst_ver) == VK_SUCCESS && inst_ver >= VK_API_VERSION_1_1) ai.apiVersion = VK_API_VERSION_1_1;  // to ask for 16 bit maths
     VkInstanceCreateInfo ici = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
     ici.pApplicationInfo = &ai; ici.enabledExtensionCount = niext; ici.ppEnabledExtensionNames = iext;
     if (mk(&ici, NULL, &vki) != VK_SUCCESS) { log_msg("gpu: Vulkan instance failed"); return 0; }
@@ -1528,6 +1624,7 @@ int vk_init(void) {
     p_vkGetPhysicalDeviceFeatures(vkp, &ft);
     vk_dual = en.dualSrcBlend = ft.dualSrcBlend;
     vk_aniso_ok = en.samplerAnisotropy = ft.samplerAnisotropy;
+    vk_wwf = en.shaderStorageImageWriteWithoutFormat = ft.shaderStorageImageWriteWithoutFormat;
     VkQueueFamilyProperties qf[16];
     uint32_t nq = 16;
     p_vkGetPhysicalDeviceQueueFamilyProperties(vkp, &nq, qf);
@@ -1539,9 +1636,34 @@ int vk_init(void) {
     float prio = 1.f;
     VkDeviceQueueCreateInfo qi = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO };
     qi.queueFamilyIndex = vkqf; qi.queueCount = 1; qi.pQueuePriorities = &prio;
-    const char *dext[1] = { own ? "VK_ANDROID_native_buffer" : "VK_KHR_swapchain" };
+    const char *dext[2] = { own ? "VK_ANDROID_native_buffer" : "VK_KHR_swapchain" };
     VkDeviceCreateInfo dci = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
     dci.queueCreateInfoCount = 1; dci.pQueueCreateInfos = &qi; dci.enabledExtensionCount = 1; dci.ppEnabledExtensionNames = dext; dci.pEnabledFeatures = &en;
+    // 16 bit maths in shaders: the generated pictures have shaders for it, which suit some drivers better (Turnip)
+    VkPhysicalDeviceShaderFloat16Int8Features f16 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES };
+    PFN_vkGetPhysicalDeviceFeatures2 feat2 = (PFN_vkGetPhysicalDeviceFeatures2)p_gipa(vki, "vkGetPhysicalDeviceFeatures2");
+    PFN_vkEnumerateDeviceExtensionProperties dexts = (PFN_vkEnumerateDeviceExtensionProperties)p_gipa(vki, "vkEnumerateDeviceExtensionProperties");
+    // only with a driver of the user for now: the phone's own drivers run the 32 bit shaders well
+    if (own && ai.apiVersion >= VK_API_VERSION_1_1 && pr.apiVersion >= VK_API_VERSION_1_1 && feat2 && dexts) {
+        uint32_t ne = 0;
+        VkExtensionProperties *ep = NULL;
+        if (dexts(vkp, NULL, &ne, NULL) == VK_SUCCESS && ne && (ep = calloc(ne, sizeof(*ep))) != NULL) dexts(vkp, NULL, &ne, ep);
+        int has = 0;
+        for (uint32_t i = 0; ep && i < ne; i++) if (!strcmp(ep[i].extensionName, "VK_KHR_shader_float16_int8")) has = 1;
+        free(ep);
+        if (has) {
+            VkPhysicalDeviceFeatures2 f2 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+            f2.pNext = &f16;
+            feat2(vkp, &f2);
+            if (f16.shaderFloat16) {
+                f16.shaderInt8 = VK_FALSE;
+                f16.pNext = NULL;
+                dci.pNext = &f16;
+                dext[dci.enabledExtensionCount++] = "VK_KHR_shader_float16_int8";
+                vk_f16 = 1;
+            }
+        }
+    }
     if (p_vkCreateDevice(vkp, &dci, NULL, &vkd) != VK_SUCCESS) { log_msg("gpu: Vulkan device failed"); return 0; }
 #ifdef __ANDROID__
     if (own && !drv_device()) { log_msg("driver: cannot show pictures"); return 0; }
@@ -1571,7 +1693,12 @@ int vk_init(void) {
         VkSemaphoreCreateInfo si = { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
         p_vkCreateSemaphore(vkd, &si, NULL, &vk_fr[i].acq);
     }
-    if (g_debug && vk_lim.timestampComputeAndGraphics) {
+#ifdef __ANDROID__
+    int timing = 1;
+#else
+    int timing = g_debug;
+#endif
+    if (timing && vk_lim.timestampComputeAndGraphics) {
         VkQueryPoolCreateInfo qc = { VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO };
         qc.queryType = VK_QUERY_TYPE_TIMESTAMP; qc.queryCount = 2 * VK_FRAMES;
         if (p_vkCreateQueryPool(vkd, &qc, NULL, &vk_qp) != VK_SUCCESS) vk_qp = 0;
@@ -1626,6 +1753,7 @@ int vk_init(void) {
     return 1;
 }
 
+void gpu_close(void) { if (vk_npipes > vk_cache_pipes) vk_cache_save(); }
 int gpu_res(void) { return g_gpu_res; }
 void gpu_skip_present(void) { vk_skip(); }
 #ifdef __ANDROID__
@@ -1647,7 +1775,7 @@ int render_gpu_init(void *hwnd) {
     }
     return ok;
 }
-void gpu_resize(int cw, int ch) { (void)cw; (void)ch; if (g_gpu) { if (vk_rec) vk_submit(0, 0, 1); vk_surface_destroy(); } }
+void gpu_resize(int cw, int ch) { (void)cw; (void)ch; if (g_gpu) { if (vk_rec) vk_submit(0, 0, 1); if (vk_npipes > vk_cache_pipes) vk_cache_save(); vk_surface_destroy(); } }
 int platform_covered(void);
 void gpu_present(uint32_t fb, int stride, int fmt, int x, int y, int w, int h, int filter) { vk_present(fb, stride, fmt, x, y, w, h, filter, platform_covered(), NULL); }
 #else

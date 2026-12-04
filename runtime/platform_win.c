@@ -742,7 +742,7 @@ void platform_present(uint32_t fb, int stride, int fmt) {
     uint64_t now = kernel_time_us();
     int flip = fb != last_fb, skip = 0;
     last_fb = fb;
-    // lower when behind: the PC had little idle time and fewer than 28 pictures in the last second;
+    // lower when behind: the PC had little idle time and fewer than 28 pictures in each of the last 4 seconds;
     // then every second picture is not shown, for 5 seconds, before full speed is tried again
     static int lowered, odd;
     static uint64_t lowered_at;
@@ -765,10 +765,26 @@ void platform_present(uint32_t fb, int stride, int fmt) {
         uint32_t flips = total_flips - flips_t0;
         idle_t0 = g_idle_us; flips_t0 = total_flips;
         if (g_debug) log_msg("load: %u flips, idle %u%%, lowered %d", flips, (unsigned)(idle * 100 / span), lowered);
-        if (g_cfg.lower && !lowered && flips && flips < 28 && idle * 20 < span * 7 && !g_gpu_novsync) {
+        static int behind;
+        static uint64_t rest_until, rest_len = 20000000;
+        extern int g_fg_rest;
+        behind = flips >= 10 && flips < 28 && span < 1300000 && !g_gpu_novsync ? behind + 1 : 0;
+        // generated pictures only make way when the PC has (almost) no time left; slow loading is no reason
+        static int full;
+        extern double g_io_wait_ms;
+        static double io0;
+        double io = (g_io_wait_ms - io0) * 1000;   // us
+        io0 = g_io_wait_ms;
+        full = flips >= 1 && flips < 28 && span < 5000000 && !g_gpu_novsync && idle * 100 < span * 15 && io * 10 < span ? full + 1 : 0;
+        if (g_fg_rest && now >= rest_until) g_fg_rest = 0;
+        if (full >= 2 && g_cfg.framegen && !g_fg_rest) {  // the game itself comes first
+            g_fg_rest = 1; rest_until = now + rest_len; behind = full = 0;
+            log_msg("framegen: too slow here (%u pictures, idle %u%%), off for %u s", flips, (unsigned)(idle * 100 / span), (unsigned)(rest_len / 1000000));
+            if (rest_len < 160000000) rest_len *= 2;
+        } else if (g_cfg.lower && !lowered && behind >= 4 && idle * 20 < span * 7) {
             lowered = 1; lowered_at = now;
             if (g_debug) log_msg("behind: %u pictures, idle %llu us - showing fewer", flips, (unsigned long long)idle);
-        } else if (lowered && now - lowered_at > 5000000) lowered = 0;
+        } else if (lowered && now - lowered_at > 5000000) lowered = behind = 0;
         g_fps_shown = (int)(fps_frames * 1000000.0 / (now - fps_t0) + 0.5);
         static int shown0;
         g_fps_out = (int)((g_fg_shown - shown0) * 1000000.0 / (now - fps_t0) + 0.5);

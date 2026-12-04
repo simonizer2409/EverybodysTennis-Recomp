@@ -124,13 +124,13 @@ private fun StartCard(vm: LauncherVm, start: () -> Unit) {
                 Icon(if (vm.isoName != null) Icons.Rounded.Album else Icons.Rounded.SportsTennis, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
                 Column {
                     Text(if (vm.ready) tr("Bereit zum Spielen", "Ready to play") else tr("Wähle dein Spiel", "Choose your game"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                    Text(vm.isoName ?: tr("Das Abbild deiner Disc UCES01420 (.iso)", "The image of your disc UCES01420 (.iso)"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(vm.isoName ?: tr("Das Abbild deiner Disc UCES01420 (.iso oder .chd)", "The image of your disc UCES01420 (.iso or .chd)"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (vm.ready) Button(onClick = start, modifier = Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(24.dp)) {
                 Icon(Icons.Rounded.PlayArrow, null, Modifier.size(28.dp)); Spacer(Modifier.width(8.dp)); Text(tr("Spiel starten", "Start game"), style = MaterialTheme.typography.titleMedium)
             }
-            val choose: @Composable () -> Unit = { Icon(Icons.Rounded.FolderOpen, null, Modifier.size(ButtonDefaults.IconSize)); Spacer(Modifier.width(8.dp)); Text(if (vm.isoName == null) tr("ISO auswählen", "Choose ISO") else tr("Anderes ISO wählen", "Choose another ISO")) }
+            val choose: @Composable () -> Unit = { Icon(Icons.Rounded.FolderOpen, null, Modifier.size(ButtonDefaults.IconSize)); Spacer(Modifier.width(8.dp)); Text(if (vm.isoName == null) tr("Spielabbild auswählen", "Choose disc image") else tr("Anderes Abbild wählen", "Choose another image")) }
             if (vm.isoName == null) Button(onClick = { pick.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth().height(56.dp)) { choose() }
             else OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { choose() }
         }
@@ -205,12 +205,22 @@ private fun DriverRows(vm: LauncherVm) {
     Column(Modifier.widthIn(max = 840.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Group(first = true) { PickText(vm, tr("Treiber", "Driver"), "video", "driver", "", listOf("" to tr("Vom Handy", "Phone's own")) + vm.drivers) }
         Group(last = !own) {
-            Row2(tr("Turnip-Treiber importieren", "Import a Turnip driver"), tr("ZIP-Datei, nur für Handys mit Adreno-Grafik (Snapdragon)", "Zip file, only for phones with Adreno graphics (Snapdragon)"),
+            Row2(tr("Turnip-Treiber importieren", "Import a Turnip driver"), tr("ZIP-Datei, nur für Handys mit Adreno-Grafik (Snapdragon). Mit HDR und Zwischenbildern zusammen kann es Probleme geben", "Zip file, only for phones with Adreno graphics (Snapdragon). HDR together with generated pictures can cause problems"),
                 { if (!vm.busy) pick.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }) { Icon(Icons.Rounded.FolderOpen, null, tint = MaterialTheme.colorScheme.primary) }
         }
         if (own) Group { Pick(vm, tr("Zeichenart", "Drawing method"), tr("Bei Bildfehlern „Direkt“ versuchen. Nur für Turnip", "Try \"Direct\" if the picture has errors. Turnip only"), "video", "driverdraw", 0, listOf(tr("Automatisch", "Automatic"), tr("Direkt", "Direct"), tr("In Kacheln", "In tiles"))) }
         if (own) Group { Toggle(vm, tr("Hilfe gegen Flackern", "Help against flicker"), tr("Vor allem für Samsung-Handys mit Adreno 740", "Mainly for Samsung phones with Adreno 740"), "video", "driverflicker", 0) }
         if (own) Group(last = true) { Row2(tr("Diesen Treiber entfernen", "Remove this driver"), "", { vm.removeDriver() }) { Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error) } }
+    }
+}
+
+@Composable
+private fun LogRow(vm: LauncherVm) {
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { if (it != null) vm.exportLog(it) }
+    Group(true, true) {
+        Row2(tr("Protokoll speichern", "Save the log"), tr("Das Protokoll des letzten Spiels, um Fehler zu finden", "The log of the last game, to find faults"), { save.launch("tennis-log.txt") }) {
+            Icon(Icons.Rounded.Save, null, tint = MaterialTheme.colorScheme.primary)
+        }
     }
 }
 
@@ -251,6 +261,8 @@ private fun LazyListScope.general(vm: LauncherVm) {
     item { Group(first = true) { PickText(vm, tr("Spielsprache", "Game language"), "general", "game_language", "auto",
         listOf("auto" to tr("Automatisch", "Automatic"), "en" to "English", "fr" to "Français", "es" to "Español", "de" to "Deutsch", "it" to "Italiano")) } }
     item { Group(last = true) { Toggle(vm, tr("Schnelles Laden", "Fast loading"), tr("Lässt Wartezeiten weg, solange das Spiel lautlos lädt", "Leaves out waiting times while the game loads silently"), "general", "fastloading", 1) } }
+    item { Header(tr("Hilfe bei Problemen", "Help with problems")) }
+    item { LogRow(vm) }
     item { Header(tr("Zurücksetzen", "Reset")) }
     item { Group(true, true) { Row(Modifier.padding(16.dp).fillMaxWidth()) { OutlinedButton(onClick = { vm.reset() }, modifier = Modifier.fillMaxWidth()) { Text(tr("Alle Einstellungen zurücksetzen", "Reset all settings")) } } } }
     item { Text(tr("Inoffizielles Fanprojekt. Spieldaten sind nicht enthalten.", "Unofficial fan project. No game data is included."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }

@@ -20,19 +20,41 @@ typedef struct Ctx {
 // ring buffer of recently entered guest functions (debugging aid, cheap enough to keep on)
 extern uint32_t g_trace[256];
 extern uint32_t g_trace_pos;
+extern int g_fn_debug;            // --watch or --fncov
 extern uint32_t g_watch_addr;   // --watch ADDR[:MINA2]: log calls of one guest function
 void watch_hit(struct Ctx *c, uint32_t a);
 extern uint16_t *g_fncov;         // --fncov: call counter per guest function (debugging)
 // versus on one instance (versus.c)
-extern uint32_t g_vs_pad_fn, g_vs_player_fn, g_vs_free_fn, g_vs_hub_fn, g_vs_ctor_fn, g_vs_confirm_fn, g_vs_select_fn, g_vs_slotset_fn, g_vs_ov_fn[12];
 extern uint32_t g_vs_after_sp;  // versus.c: waiting for a setter to return
 void versus_after(struct Ctx *c);
 void versus_hit(struct Ctx *c, uint32_t a);
+// the functions versus.c wants to know about: a is a constant, so for all others nothing is left of this
+#define VS_HOOK(a) ((a) == 0x0882DC00u || \
+    (a) == 0x088AA7B8u || \
+    (a) == 0x08A6164Cu || \
+    (a) == 0x089E7F20u || \
+    (a) == 0x088A54A8u || \
+    (a) == 0x08980C50u || \
+    (a) == 0x08981740u || \
+    (a) == 0x089D1C98u || \
+    (a) == 0x089BAACCu || \
+    (a) == 0x089BA9C4u || \
+    (a) == 0x089BB7FCu || \
+    (a) == 0x0891D4D4u || \
+    (a) == 0x08A15E3Cu || \
+    (a) == 0x089CAADCu || \
+    (a) == 0x08A61174u || \
+    (a) == 0x08A628F4u || \
+    (a) == 0x089039B0u || \
+    (a) == 0x089F8C0Cu || \
+    (a) == 0x089F9EC8u || \
+    (a) == 0x08A019B0u)
 #define TRACE_ENTER(a) do { g_trace[(g_trace_pos++) & 255] = (a); \
-    if ((a) == g_watch_addr) watch_hit(c, (a)); \
-    if (g_vs_after_sp && c->r[29] >= g_vs_after_sp) versus_after(c); \
-    if ((a) == g_vs_pad_fn || (a) == g_vs_player_fn || (a) == g_vs_free_fn || (a) == g_vs_hub_fn || (a) == g_vs_ctor_fn || (a) == g_vs_confirm_fn || (a) == g_vs_select_fn || (a) == g_vs_slotset_fn || (a) == g_vs_ov_fn[0] || (a) == g_vs_ov_fn[1] || (a) == g_vs_ov_fn[2] || (a) == g_vs_ov_fn[3] || (a) == g_vs_ov_fn[4] || (a) == g_vs_ov_fn[5] || (a) == g_vs_ov_fn[6] || (a) == g_vs_ov_fn[7] || (a) == g_vs_ov_fn[8] || (a) == g_vs_ov_fn[9] || (a) == g_vs_ov_fn[10] || (a) == g_vs_ov_fn[11]) versus_hit(c, (a)); \
-    if (g_fncov) { uint16_t *fc_ = &g_fncov[((a) - 0x08800000u) >> 2]; if (*fc_ != 0xFFFF) (*fc_)++; } } while (0)
+    if (__builtin_expect(g_fn_debug, 0)) { \
+        if ((a) == g_watch_addr) watch_hit(c, (a)); \
+        if (g_fncov) { uint16_t *fc_ = &g_fncov[((a) - 0x08800000u) >> 2]; if (*fc_ != 0xFFFF) (*fc_)++; } } \
+    if (__builtin_expect(g_vs_after_sp, 0) && c->r[29] >= g_vs_after_sp) versus_after(c); \
+    if (VS_HOOK(a)) versus_hit(c, (a)); } while (0)
 void trace_dump(const char *why);
 void hook_aspect(struct Ctx *c);  // native patches (patches.c, tools/recomp.py HOOKS)
 void hook_aspect_x(struct Ctx *c);

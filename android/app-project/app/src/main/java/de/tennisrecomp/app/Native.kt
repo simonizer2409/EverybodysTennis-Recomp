@@ -7,6 +7,8 @@ object Native {
     init { System.loadLibrary("tennis") }
 
     @JvmStatic external fun start(host: GameActivity, root: String, game: String, isoFd: Int, lang: Int, args: String)
+    /** 0: the European disc UCES01420, 1: something else, 2: a CHD that cannot be read */
+    @JvmStatic external fun checkDisc(fd: Int): Int
     @JvmStatic external fun surface(s: Surface?)
     @JvmStatic external fun hold(on: Boolean)
     @JvmStatic external fun pad(player: Int, buttons: Int, x: Int, y: Int)

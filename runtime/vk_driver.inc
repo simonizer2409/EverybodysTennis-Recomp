@@ -271,6 +271,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL ws_acquire(VkDevice dev, VkSwapchainKHR sc
     pthread_mutex_unlock(&s->m);
     if (k < 0) return VK_TIMEOUT;
     *idx = (uint32_t)k;
+    if (fd >= 0) {  // wait for the screen here: not every driver waits well for fences of others
+        struct pollfd pf = { fd, POLLIN, 0 };
+        if (poll(&pf, 1, 100) > 0) { close(fd); fd = -1; }
+    }
     VkResult r = drv_acquire(dev, s->img[k], fd, sem, fence);  // takes the fence
     if (r != VK_SUCCESS) { pthread_mutex_lock(&s->m); s->state[k] = 0; pthread_mutex_unlock(&s->m); }
     return r;
@@ -303,6 +307,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL ws_present(VkQueue q, const VkPresentInfoK
     }
     ASurfaceTransaction_setGeometry(t, s->ctl, &full, &view, 0);
     ASurfaceTransaction_setVisibility(t, s->ctl, 1);
+    static void (*rate)(ASurfaceTransaction *, ASurfaceControl *, float, int8_t);  // Android 11
+    static int rate_seen;
+    if (!rate_seen) {
+        rate_seen = 1;
+        rate = (void (*)(ASurfaceTransaction *, ASurfaceControl *, float, int8_t))dlsym(RTLD_DEFAULT, "ASurfaceTransaction_setFrameRate");
+    }
+    if (rate) rate(t, s->ctl,g_cfg.framegen && g_fg_hz > 60 ? (float)g_fg_hz : 60.f, 0);  // screens that slow down by themselves
     ASurfaceTransaction_setOnComplete(t, d, ws_done);
     ASurfaceTransaction_apply(t);
     ASurfaceTransaction_delete(t);

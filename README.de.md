@@ -53,7 +53,7 @@ bleiben erhalten.
 Ohne Fenster (z. B. für Skripte):
 
 ```powershell
-EverybodysTennisRecomp-Setup-0.4.exe /S /iso="D:\Spiele\Everybodys Tennis.iso" /lang=de
+EverybodysTennisRecomp-Setup-0.5.exe /S /iso="D:\Spiele\Everybodys Tennis.iso" /lang=de
 ```
 
 Weitere Schalter: `/target=windows|android|both`, `/apkdir=<Ordner>` (Android-App), `/dir=<Ordner>`, `/nodesktop`, `/nostartmenu`, `/importsave` (PPSSPP-Spielstand übernehmen).
@@ -68,7 +68,7 @@ deinem eigenen Spielabbild** erstellt:
 
 1. Das Setup starten (dieselbe Datei wie für Windows) und **Android** auswählen. Windows und Android zusammen geht auch.
 2. Spielabbild und Ordner auswählen und **Installieren** klicken. Das dauert meist nur wenige Minuten.
-3. `EverybodysTennis.apk` und dein Spielabbild (`.iso`) auf das Handy kopieren.
+3. `EverybodysTennis.apk` und dein Spielabbild (`.iso` oder `.chd`) auf das Handy kopieren.
 4. Die APK auf dem Handy antippen und die Installation erlauben. In der App das Spielabbild auswählen.
 
 Alle Einstellungen stehen im Startbildschirm der App: Auflösung, Bildformat (auch **19,5:9** für Handys), Filter, Ton,
@@ -108,7 +108,7 @@ mit einer kurzen Erklärung. Bedienbar mit Tastatur, Maus und Controller.
 | Bildformat | 16:9, 16:10, 3:2, 4:3, 19,5:9 |
 | Kantenglättung (MSAA, FXAA), Anisotrope Filterung | Glattere Kanten; schärfere schräg gesehene Flächen (nur mit Grafikkarte) |
 | Steuerung (Reiter) | Spieler 1 oder 2 wählen: Gerät (automatisch, Tastatur, ein bestimmter Controller), Tasten und Controller-Knöpfe je Spieler |
-| Grafiktreiber (Android) | Turnip-Treiber als ZIP-Datei importieren (nur Handys mit Adreno-Grafik). Läuft er nicht, wird der Treiber des Handys benutzt. Bei Bildfehlern die Zeichenart *Direkt* versuchen; gegen Flackern gibt es einen eigenen Schalter. Es ist kein Treiber enthalten |
+| Grafiktreiber (Android) | Turnip-Treiber als ZIP-Datei importieren (nur Handys mit Adreno-Grafik). Läuft er nicht, wird der Treiber des Handys benutzt. Bei Bildfehlern die Zeichenart *Direkt* versuchen; gegen Flackern gibt es einen eigenen Schalter. Mit importiertem Treiber kann es bei HDR und Zwischenbildern zusammen Probleme geben (blasses Bild). Es ist kein Treiber enthalten |
 | Zwischenbilder | Berechnet Bilder dazwischen (2x, 4x oder 8x), Ziel 60, 120, 240 Bilder pro Sekunde oder ohne Grenze. Braucht deine eigene `Lossless.dll` (Programm Lossless Scaling), sie ist nicht enthalten. Der erste Start dauert ein paar Sekunden länger. Auf Android wählst du die Datei in den Einstellungen der App |
 | Farbe (Reiter) | Helligkeit, Kontrast, Sättigung, Leuchten; HDR-Ausgabe für HDR-Bildschirme (nur mit Grafikkarte; auf Android braucht der Bildschirm HDR10) |
 | 2D-Grafiken glätten | Glattere Kanten für Menübilder, ab 2x Auflösung (nur mit Grafikkarte) |

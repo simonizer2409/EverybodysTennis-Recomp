@@ -17,10 +17,6 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileInputStream
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.nio.channels.FileChannel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -95,7 +91,11 @@ class LauncherVm(app: Application) : AndroidViewModel(app) {
         val cr = getApplication<Application>().contentResolver
         val err = withContext(Dispatchers.IO) {
             try {
-                cr.openFileDescriptor(u, "r")!!.use { fd -> FileInputStream(fd.fileDescriptor).channel.use { checkIso(it) } }
+                when (cr.openFileDescriptor(u, "r")!!.use { Native.checkDisc(it.fd) }) {
+                    0 -> null
+                    2 -> tr("Diese CHD-Datei ist beschädigt oder von einer Art, die nicht unterstützt wird.", "This CHD file is damaged or of a kind that is not supported.")
+                    else -> tr("Das ist kein Abbild der europäischen Disc UCES01420 (.iso oder .chd).", "This is not an image of the European disc UCES01420 (.iso or .chd).")
+                }
             } catch (e: Exception) { tr("Die Datei lässt sich nicht lesen.", "The file cannot be read.") }
         }
         if (err != null) { say(err); return@launch }
@@ -103,34 +103,6 @@ class LauncherVm(app: Application) : AndroidViewModel(app) {
         prefs.edit().putString("iso", u.toString()).apply()
         refresh()
         say(tr("Spiel gefunden", "Game found"))
-    }
-
-    /** null: the European disc UCES01420; otherwise what is wrong. */
-    private fun checkIso(c: FileChannel): String? {
-        val bad = tr("Das ist kein Abbild der europäischen Disc UCES01420 (.iso).", "This is not an image of the European disc UCES01420 (.iso).")
-        fun read(pos: Long, n: Int): ByteBuffer {
-            val b = ByteBuffer.allocate(n).order(ByteOrder.LITTLE_ENDIAN)
-            while (b.hasRemaining()) if (c.read(b, pos + b.position()) < 0) break
-            b.flip()
-            return b
-        }
-        if (c.size() < 40000) return bad
-        val pvd = read(16 * 2048L, 2048)
-        if (pvd.remaining() < 2048 || String(pvd.array(), 1, 5) != "CD001") return bad
-        val dir = read(pvd.getInt(158).toLong() * 2048, pvd.getInt(166).coerceIn(2048, 1 shl 20))
-        var p = 0
-        while (p < dir.limit() - 34) {
-            val len = dir.get(p).toInt() and 255
-            if (len == 0) { p = (p / 2048 + 1) * 2048; continue }
-            val nl = dir.get(p + 32).toInt() and 255
-            val name = String(dir.array(), p + 33, nl.coerceAtMost(dir.limit() - p - 33))
-            if (name.startsWith("UMD_DATA.BIN")) {
-                val t = read(dir.getInt(p + 2).toLong() * 2048, 64)
-                return if (String(t.array(), 0, t.limit()).startsWith("UCES-01420")) null else bad
-            }
-            p += len
-        }
-        return bad
     }
 
     // ---------------------------------------------------------------- generated pictures
@@ -232,6 +204,14 @@ class LauncherVm(app: Application) : AndroidViewModel(app) {
         say(t)
     }
 
+    /** The log of the last game, to find out why something does not work. */
+    fun exportLog(u: Uri) = job {
+        val f = File(Files.root(getApplication()), "tennis.log")
+        if (!f.exists()) return@job tr("Noch kein Protokoll vorhanden", "There is no log yet")
+        getApplication<Application>().contentResolver.openOutputStream(u, "wt")!!.use { os -> f.inputStream().use { it.copyTo(os) } }
+        tr("Protokoll gespeichert", "Log saved")
+    }
+
     /** All save folders into a zip, in the layout of a memory stick (PSP/SAVEDATA/...). */
     fun exportSaves(u: Uri) = job {
         val dirs = saveDir.listFiles { f -> f.isDirectory && f.name.startsWith("UCES01420") } ?: emptyArray()
@@ -267,8 +247,8 @@ class LauncherVm(app: Application) : AndroidViewModel(app) {
             if (d.exists()) { backup.mkdirs(); if (!d.renameTo(File(backup, n))) { d.copyRecursively(File(backup, n)); d.deleteRecursively() } }
         }
         for (f in found) File(saveDir, f.path).apply { parentFile!!.mkdirs(); writeBytes(f.data) }
-        return tr("Spielstand importiert. Der alte ist gesichert.", "Save imported. The old one was kept as a backup.")
-            .let { if (backup.exists()) it else tr("Spielstand importiert", "Save imported") }
+        val old = if (backup.exists()) tr(" Der alte ist gesichert.", " The old one was kept as a backup.") else ""
+        return tr("Spielstand in die App kopiert. Das Original wird nicht mehr gebraucht.", "Save copied into the app. The original is no longer needed.") + old
     }
 
     fun importZip(u: Uri) = job {

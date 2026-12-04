@@ -5,6 +5,9 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include "hle.h"
+#ifdef __ANDROID__
+#include <unistd.h>
+#endif
 #include "log.h"
 #include "settings.h"
 
@@ -510,7 +513,7 @@ void kernel_run(void) {
         extern uint64_t g_exit_after_us;
         if (g_exit_after_us && now > g_exit_after_us) { log_msg("exit-after reached"); trace_dump("exit"); profile_dump(); hprof_dump(); ExitProcess(0); }
         if (now - last_pump > 4000) {
-            if (!platform_pump()) { log_msg("window closed"); ExitProcess(0); }
+            if (!platform_pump()) { if (g_gpu) gpu_close(); log_msg("window closed"); ExitProcess(0); }
             last_pump = now;
         }
         if (now >= g_next_vblank) {
@@ -542,7 +545,11 @@ void kernel_run(void) {
                 if (g_debug && g_skip_us - logged > 250000) { logged = g_skip_us; log_msg("fast loading: %llu ms left out so far", (unsigned long long)(g_skip_us / 1000)); }
                 continue;
             }
+#ifdef __ANDROID__  // sleeps precisely; waiting in a loop would heat up the phone
+            if (next > now + 150) { uint64_t us = next - now - 100; usleep((useconds_t)(us > 1000 ? 1000 : us)); }
+#else
             if (next > now + 1500) Sleep(1);
+#endif
             g_idle_us += kernel_time_us() - now;
             continue;
         }
