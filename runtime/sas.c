@@ -62,8 +62,12 @@ static void vag_decode_block(Voice *v) {
         v->dec[i] = (int16_t)s;
     }
     v->blk++;
+    // end mark (bit 0): only with the repeat bit (bit 1, flags 3) does it jump back to the loop start.
+    // Flags 1 means "end, mute" even when a loop start was marked: the game starts every voice with
+    // looping allowed, so treating 1 as a loop kept one-shot sounds such as the crowd's applause running
+    // forever (and the crowd kept clapping while the game saw the sound still playing).
     if (flags & 1) {
-        if (v->loop && v->loopblk >= 0) v->blk = v->loopblk;
+        if ((flags & 2) && v->loop && v->loopblk >= 0) v->blk = v->loopblk;
         else v->nblocks = v->blk;  // play this block, then end
     }
 }

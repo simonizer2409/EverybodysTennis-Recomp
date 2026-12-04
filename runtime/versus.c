@@ -438,10 +438,15 @@ static void p2_name(char *name, int n) {
     name[15] = 0;
 }
 
+// Bytes 0..23 of an entry are not the player's choice: while the match loads the game writes the match
+// settings into entry 0 right after the setter (0x089D1A2C: court at +20, then sets, games ... at +0..+10).
+// The court is written before versus_after runs, so copying the whole entry put back the court of the
+// moment the character was chosen (the wrong court in two-player free play). Only +24 on is copied.
+#define ENTRY_KEEP 24
 static void put_entry(int n, const uint8_t *src) {
     uint32_t e = SETUP + (uint32_t)n * SETUP_SIZE;
     uint8_t com = RD8(e + 224);
-    memcpy(ADDR(e), src, SETUP_SIZE);
+    memcpy(ADDR(e + ENTRY_KEEP), src + ENTRY_KEEP, SETUP_SIZE - ENTRY_KEEP);
     WR8(e + 224, com);
     if (n != 1) return;
     char name[32];

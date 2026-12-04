@@ -12,7 +12,9 @@
 
 #define NCH 9                 // 8 normal channels + the Output2 (SRC) channel
 #define RING 32768            // stereo frames per channel ring
-#define DEV_BUFS 4
+// Windows: 8 x 512 frames queued at waveOut, about 93 ms (like the ~100 ms on Android). With 4 (46 ms)
+// a short stall of the audio thread could empty the queue: crackling even at a steady frame rate.
+#define DEV_BUFS 8
 #define DEV_FRAMES 512
 
 typedef struct {
@@ -138,26 +140,51 @@ static AAudioStream *open_stream(void) {
     AAudioStream *s = open_stream2(1);
     return s ? s : open_stream2(0);
 }
+static void close_stream(void) {
+    if (!g_wo) return;
+    AAudioStream_requestStop(g_wo);
+    AAudioStream_close(g_wo);
+    g_wo = NULL;
+}
+// In the background the stream is closed and opened fresh on return. A stream left open while nothing is written
+// can be stopped or taken over by Android after a few minutes; writes then return 0 frames without an error and the
+// game stays silent until the app is restarted.
 static DWORD WINAPI audio_thread(LPVOID p) {
     (void)p;
     if (setpriority(PRIO_PROCESS, 0, -19)) log_msg("audio: normal priority only");  // the urgent priority of sound threads
+    int stuck = 0;
     for (;;) {
-        if (g_audio_hold) { Sleep(20); continue; }
-        mix_into(g_devbuf[0], DEV_FRAMES);
-        record(g_devbuf[0], DEV_FRAMES);
-        if (AAudioStream_write(g_wo, g_devbuf[0], DEV_FRAMES, 200000000) < 0) {
-            AAudioStream_close(g_wo);
-            AAudioStream *n;
-            while (!(n = open_stream())) Sleep(200);
-            g_wo = n;
+        if (g_audio_hold) {
+            if (g_wo) { close_stream(); log_msg("audio: closed (app in the background)"); }
+            Sleep(20);
+            continue;
+        }
+        if (!g_wo) {
+            if (!(g_wo = open_stream())) {
+                // keep taking the queued sound so no game thread waits for room forever
+                for (int i = 0; i < 17; i++) { mix_into(g_devbuf[0], DEV_FRAMES); Sleep(11); }
+                continue;
+            }
+            stuck = 0;
             log_msg("audio: device opened again");
         }
+        mix_into(g_devbuf[0], DEV_FRAMES);
+        record(g_devbuf[0], DEV_FRAMES);
+        aaudio_result_t r = AAudioStream_write(g_wo, g_devbuf[0], DEV_FRAMES, 200000000);
+        aaudio_stream_state_t st = AAudioStream_getState(g_wo);
+        // an error, or the stream no longer plays (stopped, paused or disconnected by the system): open a new one
+        if (r < 0 || (r == 0 && ++stuck >= 3) ||
+            (st != AAUDIO_STREAM_STATE_STARTED && st != AAUDIO_STREAM_STATE_STARTING)) {
+            log_msg("audio: device lost (result %d, state %d)", (int)r, (int)st);
+            close_stream();
+            Sleep(50);
+        } else if (r > 0) stuck = 0;
     }
     return 0;
 }
 void audio_init(void) {
     g_wo = open_stream();
-    if (!g_wo) { log_msg("audio: no device, running silent"); return; }
+    if (!g_wo) log_msg("audio: no device yet, trying again");   // the thread keeps trying
     CreateThread(NULL, 0, audio_thread, NULL, 0, NULL);
 }
 #else

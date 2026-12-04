@@ -13,7 +13,7 @@
 # Needs: a finished dev build (tools\build.ps1: generated\, build\ and game\EBOOT.elf) and the llvm-mingw
 # toolchain on PATH (the same one CMake uses; it also contains CPython 3.12 under python\). For Android: JDK 17,
 # Android SDK + NDK and a finished android\native\build.ps1.
-param([string]$Version = "0.5", [string]$Toolchain = "")
+param([string]$Version = "0.6", [string]$Toolchain = "")
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
