@@ -16,6 +16,8 @@ typedef struct {
     uint32_t vag, vagsize;
     int loop;
     int pitch;           // 0x1000 = 1.0
+    const uint8_t *host; // ps2char_sas: a sound of Jun's in place of the game's (host memory), played hscale (16.16) faster
+    uint32_t hscale;
     int lvol, rvol;      // 0..0x1000
     // decoder
     int blk, nblocks, loopblk, vag_end;
@@ -44,14 +46,16 @@ static const int k_f1[5] = { 0, 0, -52, -55, -60 };
 static void vag_decode_block(Voice *v) {
     if (v->vag_end || v->blk >= v->nblocks) { v->vag_end = 1; memset(v->dec, 0, sizeof(v->dec)); return; }
     uint32_t b = v->vag + (uint32_t)v->blk * 16;
-    int ps = (int)RD8(b), flags = (int)RD8(b + 1);
+    const uint8_t *hp = v->host ? v->host + v->blk * 16 : NULL;
+#define VB(o) (hp ? (int)hp[o] : (int)RD8(b + (o)))
+    int ps = VB(0), flags = VB(1);
     if (flags == 7) { v->vag_end = 1; memset(v->dec, 0, sizeof(v->dec)); return; }
     if (flags & 4) v->loopblk = v->blk;
     int shift = ps & 15, pred = (ps >> 4) & 15;
     if (pred > 4) pred = 0;
     if (shift > 12) shift = 9;
     for (int i = 0; i < 28; i++) {
-        int byte = (int)RD8(b + 2 + i / 2);
+        int byte = VB(2 + i / 2);
         int nib = (i & 1) ? (byte >> 4) : (byte & 15);
         int s = (int16_t)(nib << 12) >> shift;
         s += (v->s1 * k_f0[pred] + v->s2 * k_f1[pred]) >> 6;
@@ -137,7 +141,7 @@ static void mix(int16_t *outbuf, uint32_t inaddr, int lmix, int rmix, int grain)
         Voice *v = &g_sas.v[i];
         if (!v->on || v->paused) continue;
         uint32_t inc = (uint32_t)v->pitch << 4;  // 0x1000 -> 0x10000
-        for (int k = 0; k < grain; k++) {
+        if (v->hscale) inc = (uint32_t)((uint64_t)inc * v->hscale >> 16);        for (int k = 0; k < grain; k++) {
             int s = v->cur + (int)(((int64_t)(v->next - v->cur) * (int64_t)v->frac) >> 16);
             v->frac += inc;
             while (v->frac >= 0x10000) { v->frac -= 0x10000; v->cur = v->next; v->next = next_sample(v); }
@@ -215,6 +219,14 @@ static void __sceSasSetKeyOn(Ctx *c) {
     if (!v) return;
     v->on = 1; v->paused = 0; v->ended = 0;
     v->blk = 0; v->nblocks = (int)(v->vagsize / 16); v->loopblk = -1; v->vag_end = 0;
+    {
+        int ps2char_sas(uint32_t vag, uint32_t size, const uint8_t **host, uint32_t *n, uint32_t *scale);
+        uint32_t n;
+        v->host = NULL; v->hscale = 0;
+        if (ps2char_sas(v->vag, v->vagsize, &v->host, &n, &v->hscale)) {
+            v->nblocks = (int)(n / 16);
+        }
+    }
     v->decpos = 28; v->s1 = v->s2 = 0; v->frac = 0;
     v->cur = 0; v->next = next_sample(v);
     v->env_state = ENV_ATTACK; v->level = 0; v->env_counter = 0;

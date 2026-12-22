@@ -32,6 +32,7 @@ static jobject g_host;  // GameActivity
 // ---------------------------------------------------------------- settings (written by the launcher)
 static const char *g_lang_code[6] = { "auto", "en", "fr", "es", "de", "it" };
 int settings_game_language(void) { return g_cfg.game_lang ? g_cfg.game_lang : g_sys_lang; }
+int settings_text_language(void) { int l = settings_game_language(); return l >= 1 && l <= 5 ? l - 1 : 0; }
 void settings_save(void) {}
 
 static int get(const char *sec, const char *key, int def, int lo, int hi) {
@@ -80,7 +81,7 @@ void settings_load(void) {
 }
 
 // ---------------------------------------------------------------- calls into Java
-enum { CALL_GLYPH = 1, CALL_TEXT, CALL_FATAL, CALL_BANNER };
+enum { CALL_GLYPH = 1, CALL_TEXT, CALL_FATAL, CALL_OVERLAY };
 static pthread_mutex_t g_call_m = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_call_c = PTHREAD_COND_INITIALIZER;
 static int g_call, g_call_done;
@@ -98,7 +99,7 @@ static void *java_thread(void *p) {
     jmethodID m_glyph = (*e)->GetMethodID(e, k, "glyph", "(II[I)[B");
     jmethodID m_text = (*e)->GetMethodID(e, k, "askText", "(Ljava/lang/String;I)Ljava/lang/String;");
     jmethodID m_fatal = (*e)->GetMethodID(e, k, "fatal", "(Ljava/lang/String;)V");
-    jmethodID m_banner = (*e)->GetMethodID(e, k, "banner", "(I)V");
+    jmethodID m_overlay = (*e)->GetMethodID(e, k, "overlay", "(IIII)V");
     for (;;) {
         pthread_mutex_lock(&g_call_m);
         while (!g_call) pthread_cond_wait(&g_call_c, &g_call_m);
@@ -123,8 +124,8 @@ static void *java_thread(void *p) {
             }
         } else if (what == CALL_FATAL) {
             (*e)->CallVoidMethod(e, g_host, m_fatal, (*e)->NewStringUTF(e, g_call_text));
-        } else if (what == CALL_BANNER) {
-            (*e)->CallVoidMethod(e, g_host, m_banner, g_arg[0]);
+        } else if (what == CALL_OVERLAY) {
+            (*e)->CallVoidMethod(e, g_host, m_overlay, g_arg[0], g_arg[1], g_arg[2], g_arg[3]);
         }
         if ((*e)->ExceptionCheck(e)) { (*e)->ExceptionDescribe(e); (*e)->ExceptionClear(e); }
         (*e)->PopLocalFrame(e, NULL);
@@ -217,7 +218,8 @@ int g_autopress, g_shot_every, g_shot_from;
 static void load_script(const char *path, int p) {
     static const struct { const char *n; uint32_t b; } map[] = {
         { "UP", 0x10 }, { "DOWN", 0x40 }, { "LEFT", 0x80 }, { "RIGHT", 0x20 }, { "CROSS", 0x4000 }, { "CIRCLE", 0x2000 },
-        { "SQUARE", 0x8000 }, { "TRIANGLE", 0x1000 }, { "L", 0x100 }, { "R", 0x200 }, { "START", 0x8 }, { "SELECT", 0x1 } };
+        { "SQUARE", 0x8000 }, { "TRIANGLE", 0x1000 }, { "L", 0x100 }, { "R", 0x200 }, { "START", 0x8 }, { "SELECT", 0x1 },
+        { "L2", 0x10000 }, { "R2", 0x20000 } };
     FILE *f = fopen(path, "r");
     if (!f) return;
     char line[256], btn[128];
@@ -243,10 +245,16 @@ static uint32_t script(int p) {
 static volatile uint32_t g_pad[2];
 static volatile int g_stick[2] = { 0x8080, 0x8080 };  // y << 8 | x
 static int g_last_was_back;
+// the triggers (L2 0x10000, R2 0x20000) are L / R, except in the character select, where they switch between the PSP
+// and the PS2 roster (ps2char.c)
+static uint32_t triggers(uint32_t b) { return (b & 0xFFFF) | (b & 0x10000 ? 0x100u : 0) | (b & 0x20000 ? 0x200u : 0); }
+uint32_t ps2sel_buttons(uint32_t b, int l2, int r2);
+int ps2sel_roster(void);
 uint32_t platform_buttons(void) {
     uint32_t v = g_pad[0] | script(0), inj;
     if (versus_menu_pad2()) v |= g_pad[1] | script(1);
     if (versus_inject(&inj)) v = inj;
+    else v = ps2sel_buttons(triggers(v), (v & 0x10000) != 0, (v & 0x20000) != 0);
     static uint32_t prev;
     if (v & ~prev & 0x6000) g_last_was_back = (v & ~prev & 0x2000) != 0;
     prev = v;
@@ -255,7 +263,7 @@ uint32_t platform_buttons(void) {
 int platform_last_was_back(void) { return g_last_was_back; }
 void platform_analog(uint8_t *x, uint8_t *y) { int s = g_stick[0]; *x = (uint8_t)s; *y = (uint8_t)(s >> 8); }
 uint32_t platform_buttons_p2(void) {
-    uint32_t b = g_pad[1] | script(1);
+    uint32_t b = triggers(g_pad[1] | script(1));
     if (!versus_mirror()) return b;
     uint32_t o = b & ~0xF0u;
     if (b & 0x10) o |= 0x40;
@@ -274,6 +282,14 @@ void platform_analog_p2(uint8_t *x, uint8_t *y) {
 static volatile int g_banner;
 static volatile DWORD g_banner_until;
 void platform_banner(int player) { g_banner = player; g_banner_until = GetTickCount() + 300; }
+// the colour picker for Jun's costumes, asked for every frame; the app draws it (GameActivity.overlay)
+static volatile int g_pick;  // 0 none, else 1 + costume * 5 + colour
+static volatile DWORD g_pick_until;
+int platform_picker(int on, int type, int sel) {
+    g_pick = on ? 1 + (type & 1) * 5 + sel % 5 : 0;
+    g_pick_until = GetTickCount() + 400;
+    return 1;
+}
 static volatile DWORD g_cover_until;
 static volatile int g_cover;
 void platform_cover(int ms) { g_cover = ms > 0; g_cover_until = GetTickCount() + (DWORD)ms; }
@@ -390,13 +406,14 @@ void platform_present(uint32_t fb, int stride, int fmt) {
         shown0 = g_fg_shown;
         frames = 0; t0 = now;
     }
-    static int shown_banner;
-    int ban = g_banner && (int32_t)(g_banner_until - now) > 0 ? g_banner : 0;
-    if (ban != shown_banner) {
-        shown_banner = ban;
+    static int shown[4];
+    int over[4] = { g_banner && (int32_t)(g_banner_until - now) > 0 ? g_banner : 0, settings_text_language(), ps2sel_roster(),
+                    g_pick && (int32_t)(g_pick_until - now) > 0 ? g_pick : 0 };
+    if (memcmp(over, shown, sizeof(over))) {
+        memcpy(shown, over, sizeof(shown));
         pthread_mutex_lock(&g_one);
-        g_arg[0] = ban;
-        java_call(CALL_BANNER);
+        memcpy(g_arg, over, sizeof(over));
+        java_call(CALL_OVERLAY);
         pthread_mutex_unlock(&g_one);
     }
     static uint32_t count;

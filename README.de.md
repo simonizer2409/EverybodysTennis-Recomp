@@ -22,6 +22,7 @@ kompiliert. Es läuft kein Emulator.
 - Tastatur und Controller: Xbox (XInput), DualSense, DualSense Edge und DualShock 4 (USB oder Bluetooth,
   ohne Zusatzprogramm)
 - **HDR**, Kantenglättung, Farbeinstellungen und schärferes Hochskalieren; Zwischenbilder mit deiner eigenen `Lossless.dll`
+- **Jun aus der PS2-Fassung** als zusätzlicher Charakter, erstellt aus deiner eigenen PS2-Disc (optional, Windows und Android)
 - **Spielstände übernehmen** von einer PSP oder aus PPSSPP
 - Menüs auf Deutsch oder Englisch, Spielsprache Deutsch, Englisch, Französisch, Spanisch oder Italienisch
 - Vollbild, Fenstergrößen, scharfe oder weiche Skalierung, Lautstärkeregler, schnelles Laden, freie Tastenbelegung
@@ -35,6 +36,7 @@ kompiliert. Es läuft kein Emulator.
   `.iso` oder `.chd`. Die UMD lässt sich mit einer PSP mit Custom Firmware auslesen. Die nordamerikanische
   Fassung *Hot Shots Tennis: Get a Grip* und die japanische Fassung sind andere Programme und werden nicht
   unterstützt.
+- Optional, nur für Jun: ein Abbild (`.iso` oder `.chd`) **deiner eigenen** PS2-Disc von *Everybody's Tennis*, europäische Fassung **SCES-54535**
 
 ## Installation
 
@@ -43,6 +45,7 @@ kompiliert. Es läuft kein Emulator.
    → Trotzdem ausführen**.
 3. Sprache wählen, **Windows**, **Android** oder beides ankreuzen, dann dein Spielabbild und den Installationsordner auswählen. Das Setup prüft das Abbild
    (Disc-Kennung und Prüfsumme des entschlüsselten Programms), bevor es etwas installiert.
+   Für Jun wählst du dort auch das Abbild deiner PS2-Disc. Sonst das Feld leer lassen.
 4. **Installieren** klicken. Das Setup entschlüsselt das Spielprogramm, übersetzt es nach C und kompiliert
    es mit dem mitgelieferten Compiler. Das dauert je nach PC zwei bis zehn Minuten.
 
@@ -53,10 +56,10 @@ bleiben erhalten.
 Ohne Fenster (z. B. für Skripte):
 
 ```powershell
-EverybodysTennisRecomp-Setup-0.6.exe /S /iso="D:\Spiele\Everybodys Tennis.iso" /lang=de
+EverybodysTennisRecomp-Setup-0.7.exe /S /iso="D:\Spiele\Everybodys Tennis.iso" /lang=de
 ```
 
-Weitere Schalter: `/target=windows|android|both`, `/apkdir=<Ordner>` (Android-App), `/dir=<Ordner>`, `/nodesktop`, `/nostartmenu`, `/importsave` (PPSSPP-Spielstand übernehmen).
+Weitere Schalter: `/ps2iso=<Abbild>` (PS2-Disc, für Jun), `/target=windows|android|both`, `/apkdir=<Ordner>` (Android-App), `/dir=<Ordner>`, `/nodesktop`, `/nostartmenu`, `/importsave` (PPSSPP-Spielstand übernehmen).
 
 **Deinstallieren:** *Einstellungen → Apps → Installierte Apps → Everybody's Tennis Recomp* oder
 `Uninstall.exe` im Installationsordner. Du wirst gefragt, ob die Spielstände bleiben sollen.
@@ -68,6 +71,7 @@ deinem eigenen Spielabbild** erstellt:
 
 1. Das Setup starten (dieselbe Datei wie für Windows) und **Android** auswählen. Windows und Android zusammen geht auch.
 2. Spielabbild und Ordner auswählen und **Installieren** klicken. Das dauert meist nur wenige Minuten.
+   Für Jun wählst du auch das Abbild deiner PS2-Disc. Ihre Daten kommen dann in die App, das Handy braucht das Abbild nicht.
 3. `EverybodysTennis.apk` und dein Spielabbild (`.iso` oder `.chd`) auf das Handy kopieren.
 4. Die APK auf dem Handy antippen und die Installation erlauben. In der App das Spielabbild auswählen.
 
@@ -87,7 +91,7 @@ lassen sich neue Versionen einfach darüber installieren. Ohne Fenster: `/S /tar
 | Steuerkreuz | Pfeiltasten / WASD | Steuerkreuz |
 | Analogstick | – | linker Stick |
 | ✕ / ○ / □ / △ | K (oder Leertaste) / L / J / I | A / B / X / Y bzw. ✕ / ○ / □ / △ |
-| L / R | Q / E | LB / RB bzw. L1 / R1, oder die Trigger |
+| L / R | Q / E | LB / RB bzw. L1 / R1, oder die Trigger (in der Charakterauswahl wechseln die Trigger zu den PS2-Charakteren) |
 | Start / Select | Enter / Rücktaste | Start / Back bzw. Options / Create |
 
 **F11** oder **Alt+Enter** schaltet das Vollbild um. Tasten und Controller-Knöpfe lassen sich im
@@ -138,6 +142,26 @@ Die Einstellungen stehen in `tennis.ini` im Installationsordner.
 
 Der Story-Modus bleibt für einen Spieler. Den WLAN-Modus der PSP-Fassung gibt es nicht.
 
+## Jun aus der PS2-Fassung
+
+Aus einem Abbild deiner eigenen PS2-Disc (SCES-54535) erstellt das Setup Juns Daten. Auf Windows liegen sie im Ordner `ps2` neben dem Programm, auf Android in der App.
+
+- **Auswählen:** In der Charakterauswahl wechseln **L2 / R2** (Tastatur: Bild auf / Bild ab) zwischen den PSP- und den
+  PS2-Charakteren. L / R wechseln weiterhin den Schläger. Mit Touch-Tasten erscheint oben in der Auswahl ein Knopf **PS2**.
+- **Kostüme:** Der Spind zeigt ihre zwei Kostüme. ✕ öffnet die Auswahl mit fünf Farben, ○ geht zurück.
+- **Loyalität:** Sie hat ihre eigene, getrennt von Amorette. Sie steht in `PS2JUN.BIN` im Spielstand-Ordner.
+- **Später hinzufügen oder entfernen:** Setup erneut starten und das PS2-Abbild wählen; zum Entfernen den Ordner `ps2` löschen.
+  Für Android die App mit dem PS2-Abbild neu erstellen und über die alte installieren.
+
+Modell, Mimik, Stimme, Schläge, Aufschlag und Jubel stammen aus der PS2-Fassung, die übrigen Bewegungen aus der PSP-Fassung.
+Im Spiel nutzt sie Amorettes Platz, deshalb teilt sie sich mit ihr einige Statistiken und Bilder.
+
+> Der Ordner `ps2` enthält Daten von deiner Disc. **Bitte nicht weitergeben oder hochladen.**
+
+Unter `importer/` liegt der Quellcode eines eigenen Windows-Programms, mit dem sich die Charaktere der PS2-Disc ansehen und ihre
+Kostüme, Mimik und Stimmen vorbereiten lassen. Es gehört nicht zum Setup, und das Spiel kann seine Pakete noch nicht laden. Zum Bauen
+braucht es die DLLs aus Microsofts NuGet-Paket `Microsoft.Web.WebView2` in `importer\quellcode\lib\`.
+
 ## Spielstände von einer PSP oder aus PPSSPP übernehmen
 
 Das Setup bietet an, einen PPSSPP-Spielstand zu übernehmen, wenn es einen unter
@@ -155,6 +179,7 @@ Spielstände, die an eine einzelne PSP gebunden sind (Verschlüsselungsmodus 2, 
 - Die Bildschirmtastatur (z. B. für den Spielernamen) ist ein kleines Windows-Eingabefenster.
 - Bezier-/Spline-Flächen der Grafikeinheit werden noch nicht gezeichnet.
 - Der Zwei-Spieler-Modus ist mit Eingabeskripten getestet, noch nicht mit zwei echten Controllern.
+- Jun ist auf Android im Emulator getestet, nicht auf einem echten Handy. Ihr Schatten und einzelne Menübilder sind noch die von Amorette.
 - Das Spiel läuft mit seinen originalen 30 Bildern pro Sekunde; die Spiellogik hängt an der Bildrate.
 
 ## Probleme

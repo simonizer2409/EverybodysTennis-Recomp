@@ -2,9 +2,9 @@
 #
 # The setup contains NO game code or data. It carries:
 #   sdk\       the prebuilt runtime (libtennisrt.a, our own code) and the two headers the generated code includes
-#   tools\     recomp.py (MIPS -> C) and chd.py (CHD -> ISO)
+#   tools\     recomp.py (MIPS -> C) and chd.py (CHD -> ISO); tools\ps2: Jun's data from the user's own PS2 disc (optional)
 #   toolchain\ the parts of llvm-mingw needed to compile the generated C and link the program
-#   python\    the parts of CPython needed to run recomp.py / chd.py
+#   python\    the parts of CPython needed to run these tools
 #   android\   base.apk (launcher, runtime, FFmpeg; no game code) and the parts of the Android NDK to compile and link
 #   licenses\  license texts put next to the finished Android app
 #   game\      files installed next to the program: FFmpeg DLLs (LGPL), README, licenses
@@ -13,7 +13,7 @@
 # Needs: a finished dev build (tools\build.ps1: generated\, build\ and game\EBOOT.elf) and the llvm-mingw
 # toolchain on PATH (the same one CMake uses; it also contains CPython 3.12 under python\). For Android: JDK 17,
 # Android SDK + NDK and a finished android\native\build.ps1.
-param([string]$Version = "0.6", [string]$Toolchain = "")
+param([string]$Version = "0.7", [string]$Toolchain = "")
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
@@ -127,6 +127,8 @@ Write-Host "   $($used.Count) headers"
 Write-Host "== python subset"
 $pyhome = Join-Path $tc 'python'
 $py = Join-Path $pyhome 'python.exe'
+# what jun_setup.py imports (not dis.py: it would stand in for Python's own)
+$ps2tools = 'jun_setup', 'jun_build', 'jun_voice', 'jun_pics', 'jun_export', 'ps2iso', 'xbx', 'xb', 'mdl2obj', 'ani2', 'ps2rig', 'racket', 'motionmap', 'facemorph', 'mor', 'tm2', 'vif', 'ps2c_render'
 $probe = @"
 import runpy, sys
 sys.argv = ['recomp.py', r'$root\game\EBOOT.elf', '-', r'$rel\gen_probe']
@@ -138,6 +140,8 @@ sys.path.insert(0, r'$root\tools')
 import chd
 sys.argv = ['apk.py', r'$stage\android\base.apk', r'$rel\probe.apk', r'$rel\probe-key.txt']
 import apk
+sys.path.insert(0, r'$root\tools\ps2')
+import $($ps2tools -join ', ')
 for m in list(sys.modules.values()):
     f = getattr(m, '__file__', None)
     if f: print('MOD', f)
@@ -154,7 +158,9 @@ foreach ($m in $mods) {
 }
 Get-ChildItem "$stage\python" -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
 New-Item -ItemType Directory -Force "$stage\tools" | Out-Null
-Copy-Item tools\recomp.py, tools\chd.py, tools\apk.py "$stage\tools\"
+Copy-Item tools\recomp.py, tools\chd.py, tools\apk.py, tools\iso.py "$stage\tools\"
+New-Item -ItemType Directory -Force "$stage\tools\ps2" | Out-Null
+foreach ($m in $ps2tools) { Copy-Item "tools\ps2\$m.py" "$stage\tools\ps2\" }
 
 # ---------------------------------------------------------------- 4. files installed with the game
 Write-Host "== game files"

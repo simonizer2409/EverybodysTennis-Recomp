@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PS2-Importer</title>
+<link rel="icon" href="Importer.ico">
+<link rel="stylesheet" href="win11.css">
+<script src="win11.js"></script>
+<script src="viewer.js"></script>
+<style>
+.nav-item img{width:32px;height:32px;margin:0 -2px 0 -4px;border-radius:50%;background:var(--subtle-hover)}
+#navList .nav-item{min-height:42px}
+.nav-item .ico.done{font-size:12px;color:var(--ok)}
+.content{padding:0;overflow:hidden}
+.plain{height:100%;overflow:auto;padding:0 40px 40px}
+.work{display:grid;grid-template-columns:minmax(240px,2fr) minmax(0,3fr);grid-template-rows:minmax(0,1fr);height:100%}
+.stage{position:relative;min-width:0;min-height:0;border-right:1px solid var(--divider);display:flex;flex-direction:column}
+.stage canvas{flex:1;width:100%;height:0;min-height:0;touch-action:none;cursor:grab}
+.stage canvas:active{cursor:grabbing}
+.stage .bar{display:flex;gap:6px;align-items:center;padding:8px 14px 12px;flex-wrap:wrap}
+.stage .bar .t-sub{flex:1;min-width:120px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prog{height:2px;background:var(--divider);margin:0 14px}.prog i{display:block;height:100%;width:0;background:var(--accent)}
+.side{min-width:0;min-height:0;display:flex;flex-direction:column;height:100%}
+.side .page-head{padding:14px 28px 6px}.side .page-head h1{font-size:32px;line-height:42px}
+.side .pivot{width:100%}
+.panel{flex:1;min-height:0;overflow:auto;padding:12px 28px 28px}
+.cos{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-bottom:18px}
+.co{position:relative;appearance:none;border:1px solid var(--stroke);background:var(--card);border-radius:var(--radius-l);padding:4px 4px 6px;color:var(--ink);cursor:default;font-size:12px;text-align:center}
+.co:hover{background:var(--subtle-hover)}.co.view{outline:2px solid var(--accent);outline-offset:-1px}
+.co .st{display:block;color:var(--muted);min-height:16px}
+.co img{display:block;width:100%;aspect-ratio:3/4;object-fit:contain}.co.off img{opacity:.3}
+.co .ck{position:absolute;right:4px;top:4px;width:28px;height:28px;border:0;border-radius:var(--radius);background:none;display:flex;align-items:center;justify-content:center;color:var(--muted)}
+.co .ck:hover{background:var(--subtle-hover)}.co.on .ck{color:var(--accent-text)}
+.seg{display:inline-flex;border:1px solid var(--ctrl-stroke);border-radius:var(--radius);overflow:hidden}
+.seg button{border:0;background:var(--ctrl);color:var(--ink);padding:5px 12px 6px;cursor:default;white-space:nowrap}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent)}
+.sl{display:grid;grid-template-columns:170px 1fr 44px;gap:12px;align-items:center;min-height:34px}
+.sl input,.srow input[type=range]{accent-color:var(--accent);width:100%}.sl output{color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}
+.sits{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+.sits .btn[aria-pressed="true"]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.sits .dot{width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.hint{color:var(--muted);margin:0 0 14px;max-width:70ch}
+.vt{width:100%;border-collapse:collapse}.vt td{padding:4px 6px;border-top:1px solid var(--divider)}.vt td:first-child{padding-left:0}.vt b{font-weight:400}
+.vt .fld{min-width:180px}
+.mo{display:flex;align-items:center;gap:8px;min-height:38px;border-top:1px solid var(--divider)}
+.mo .nm{flex:1;appearance:none;border:0;background:none;color:var(--ink);text-align:left;padding:7px 8px;border-radius:var(--radius);cursor:default}
+.mo .nm:hover{background:var(--subtle-hover)}.mo.cur .nm{color:var(--accent-text)}
+.bank{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:6px;margin:8px 0 18px}
+.wait{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:var(--muted);text-align:center;padding:24px}
+.ring{width:34px;height:34px;border-radius:50%;border:3px solid var(--divider);border-top-color:var(--accent);animation:rot 1s linear infinite}
+@keyframes rot{to{transform:rotate(360deg)}}
+.srow .ctl .fld{width:auto;min-width:200px}
+.srow .txt{min-width:0;overflow-wrap:anywhere}.side .pivot{flex-wrap:nowrap}
+@media(max-width:1250px){.side .page-head h1{font-size:26px}.side .pivot button{font-size:14px;padding-left:4px;padding-right:4px;margin-right:2px}.panel{padding-left:20px;padding-right:16px}.srow{flex-wrap:wrap}}
+textarea.fld{min-height:84px;resize:vertical}
+</style>
+</head>
+<body>
+<header class="titlebar"><button class="tb-back ico" id="tbBack" type="button" disabled title="Zurück (Alt+Pfeil links)" aria-label="Zurück">&#xE72B;</button><img src="Importer.ico" alt=""><span class="tb-title">PS2-Importer</span></header>
+<div class="app">
+  <nav class="nav" aria-label="Charaktere">
+    <div class="nav-list" role="tablist" aria-orientation="vertical" id="navList"></div>
+    <div class="nav-foot"><div class="nav-sep"></div>
+      <button class="nav-item" id="setBtn" type="button" aria-selected="false"><span class="ico" aria-hidden="true">&#xE713;</span><span class="lbl">Disc und Einstellungen</span></button>
+      <div class="nav-note" id="navNote"></div></div>
+  </nav>
+  <main class="content" id="content"></main>
+</div>
+<script>
+const {$, esc, toast, CM, back, hostPost} = W;
+const $$ = (s, e) => [...(e || document).querySelectorAll(s)];
+
+/* ---------- feste Listen ---------- */
+const PSP = ['Emily','Hugo','Troy','Bridget','Colin','Amorette','Toshi','Lani','Fong','Sam','Rolf','Zeta','Suzuki','Gloria','Helghast'];
+const LANG = [['0','Englisch (wie bei Jun)'],['1','Fassung 2'],['2','Fassung 3'],['3','Fassung 4'],['4','Fassung 5'],['B','Fassung 6']];
+const FACE = {blink_eye:'Augen geschlossen', joy_eye:'Freude, Augen', joy_mouth:'Freude, Mund', joy2_mouth:'Freude 2, Mund', anger_eye:'Wut, Augen', anger_mouth:'Wut, Mund', sorrow_eye:'Trauer, Augen', sorrow_eye2:'Trauer 2, Augen', sorrow_mouth:'Trauer, Mund',
+  doki_eye:'Schreck, Augen', doki_mouth:'Schreck, Mund', smile_eye:'Lächeln, Augen', smile_mouth:'Lächeln, Mund', niya_eye:'Grinsen, Augen', niya_mouth:'Grinsen, Mund', tukare_eye:'Erschöpft, Augen', tukare_mouth:'Erschöpft, Mund', wink_eye:'Zwinkern', kiss_mouth:'Kussmund'};
+const SIT = [['spiel','Im Spiel','mo_%_ad00'],['jubel','Punkt gewonnen','re_%_gu'],['zurueck','Rückweg nach Punktgewinn','re_%_gu_set'],['verloren','Punkt verloren','re_%_di'],['rueckv','Rückweg nach Punktverlust','re_%_di_set'],['sieg','Siegerszene','re_%_gu'],['auswahl','Charakterauswahl','%_pose'],['bild','Loyalitätsbild','re_%_gu_set']];
+const S1 = ['Schmetterball 1','Schmetterball 2','Schmetterball 3','Schlag mit Kraft 1','Schlag mit Kraft 2','Schlag mit Kraft 3','Schlag mit Kraft 4','Schlag mit Kraft 5','Schlag 1','Schlag 2','Schlag 3','Annahme 1','Annahme 2','Annahme 3','Ausholen 1','Ausholen 2','Vom Ball getroffen','Beginn 1','Beginn 2','Matchball','Ballwechsel gewonnen','Punkt gewonnen 1','Punkt gewonnen 2','Punkt verloren 1','Punkt verloren 2','Ballwechsel verloren','Zufrieden 1','Zufrieden 2','Satz gewonnen 1','Satz gewonnen 2','Satz verloren 1','Satz verloren 2','Chance'];
+const S2 = ['Schmetterball 1','Schmetterball 2','Schlag mit Kraft 1','Schlag mit Kraft 2','Schlag mit Kraft 3','Schlag 1','Schlag 2','Annahme 1','Annahme 2','Ausholen','Vom Ball getroffen','Beginn 1','Beginn 2','Matchball','Punkt gewonnen 1','Punkt gewonnen 2','Punkt verloren','Zufrieden','Satz gewonnen','Satz verloren','Chance','Zuruf „los“','Zuruf an den Partner','Begrüßung','Nachfrage 1','Nachfrage 2'];
+// nach dem Match und in den Menüs (tools/ps2/jun_voice.py: PRIZE, Umkleide, Auswahl). Die gute Bewertung ist im PSP-Spiel derselbe Ton wie „Zufrieden 1“
+const S3 = ['Sieg 1','Sieg 2','Sieg 3','Sieg 4','Niederlage 1','Niederlage 2','Schlechte Bewertung','Umkleide','Gegnerauswahl 1','Gegnerauswahl 2','Charakterauswahl und Übersicht 1','Charakterauswahl und Übersicht 2'];
+const SETS = [['a','Einzel A',S1],['b','Einzel B',S1],['da','Doppel A',S2],['db','Doppel B',S2],['n','Szenen',S3]];
+const BANK = {a:'Einzel A', b:'Einzel B', da:'Doppel A', db:'Doppel B'};
+const MOV = [['Stehen und Laufen', /^mo_/], ['Schläge', /^sh_(?!.*serve)/], ['Aufschlag', /^sh_.*serve/], ['Reaktionen und Pose', /^re_|_pose$/]];
+const MN = {ad00:'Bereitschaft', ad01:'Bereitschaft 2', dush_f:'Sprint', dush_f_ti:'Sprint, Racket hinten', receive_f:'Ausfallschritt', run_b:'Laufen rückwärts', run_f:'Laufen vorwärts', run_l:'Laufen links', run_r:'Laufen rechts', serve_l:'Aufstellung links', serve_r:'Aufstellung rechts',
+  tb_b_ad00:'Ausholen Rückhand', tb_b_ad01:'Ausholen Rückhand 2', tb_f_ad00:'Ausholen Vorhand', tb_f_ad01:'Ausholen Vorhand 2', ball:'Ball prellen', di:'Enttäuscht', di_set:'Enttäuscht, Rückweg', gu:'Jubel', gu_set:'Jubel, Rückweg', pose:'Pose der Auswahl',
+  s_n:'Schmetterball', s_k01:'Schmetterball im Sprung', s_u_k01:'Schmetterball von unten', serve_ad00:'Vor dem Aufschlag', serve_t:'Aufschlag', serve_u:'Aufschlag flach', serve_up00:'Ballwurf', serve_up01:'Ballwurf 2'};
+const SH = {l:'Lob', s:'Slice', t:'Topspin', t_c:'Angriffsschlag', v:'Volley', v_l:'Volley-Lob', w:'Verfehlt', k01:'Hechtschlag'};
+const mname = n => { const k = n.replace(/^(mo|sh|re)_pc\d\d_/, '').replace(/^pc\d\d_/, ''); if (MN[k]) return MN[k]; const b = k.replace(/_ti$/, ''); if (MN[b]) return MN[b] + ', Racket hinten'; const m = k.match(/^([bf])_(.+)$/); return m && SH[m[2]] ? (m[1] === 'b' ? 'Rückhand ' : 'Vorhand ') + SH[m[2]] : k; };
+// Jun: die im Spiel geprüfte Zuordnung (tools/ps2/jun_voice.py); sonst die Reihenfolge der Disc
+const range = n => Array.from({length: n}, (_, i) => i);
+const JUN = {a:[...range(17),17,18,19,20,21,22,27,26,23,22,20,28,29,24,31,18], b:[...range(17),17,18,19,21,21,22,23,30,24,22,21,28,29,25,31,20]};
+const DD = ['d1','d8','d2','d4','d9','d3','d5','d15','d7','d0','d16','s17','s18','s19','d17','d13','d18','s22','s28','s31','s18','d10','d12','s17','a25','d3'], DB = {16:'d6', 21:'b21', 22:'d11'};
+
+const NJ = ['a29','b28','a20','a21','a30','a31','b30','a22','a17','a18','a17','a18'], ND = ['a28','b28','a29','b29','a30','a31','b30','a26','a17','a18','a17','a18'];
+// Lagen, in denen das Spiel statt der Mimikspur einen festen Ausdruck der PS2 zeigt (die Spur des Satzjubels wirkt beim Gehen wütend)
+const FIX = {zurueck: {smile_mouth: 1}};
+const fixed = k => FIX[k] && V && V.m && Object.keys(FIX[k]).every(f => f in V.m.faces) ? FIX[k] : null;
+
+/* ---------- Zustand ---------- */
+const st = {db:{iso:'', out:'', theme:'system', jobs:{}}, disc:null, chars:[], pc:null, info:null, tab:'kostuem', cos:0, sit:'jubel', set:'a', page:'set', models:{}, thumbs:{}, anim:null, busy:''};
+let V = null, saveT = 0, seq = 0, audio = null;
+const pid = pc => 'pc' + String(pc).padStart(2, '0');
+const job = () => st.db.jobs[st.pc];
+function defaults(pc){
+  const jun = pc === 2, dbl = s => DD.map((x, i) => { if (s === 'b' && DB[i]) x = DB[i]; const n = +x.slice(1); return x[0] === 'd' ? ['da', n] : [x[0] === 's' ? s : x[0], n]; });
+  const id = b => S1.map((_, i) => i < 32 ? [b, i] : [b, 18]);
+  const e = {}; SIT.forEach(([k]) => e[k] = {own: false, w: {}});
+  if (jun) { for (const k of ['jubel']) e[k] = {own: true, w: {joy_mouth: .4, smile_mouth: .6, sorrow_eye: 1}}; for (const k of ['zurueck', 'sieg', 'bild']) e[k] = {own: true, w: {smile_mouth: 1, sorrow_eye: 1}}; e.bild.w = {smile_mouth: .6, joy_mouth: .4, sorrow_eye: 1}; }
+  return {pc, name: (st.chars.find(c => c.pc === pc) || {}).name || '', slot: jun ? 5 : -1, costumes: range(10), first: 0, expr: e, motion: {shots: true, serve: true, cheer: true, pose: true, skip: []},
+    voice: {lang: '0', pitch: 100, dpitch: 100, map: {a: jun ? JUN.a.map(n => ['a', n]) : id('a'), b: jun ? JUN.b.map(n => ['b', n]) : id('b'), da: dbl('a'), db: dbl('b'), n: (jun ? NJ : ND).map(x => [x[0], +x.slice(1)])}}, note: '', touched: false, exported: ''};
+}
+function save(touch){ if (touch !== false && job()) { job().touched = true; job().exported = ''; } clearTimeout(saveT); $('#navNote').textContent = 'Speichert …'; saveT = setTimeout(saveNow, 400); }
+async function saveNow(){ clearTimeout(saveT); saveT = 0; try { const r = await fetch('/api/data?name=auswahl', {method:'PUT', body: JSON.stringify(st.db)}); if (!r.ok) throw 0; $('#navNote').textContent = 'Auswahl gespeichert'; } catch(e){ $('#navNote').textContent = 'Nicht gespeichert'; } }
+window.winBeforeClose = async () => { if (saveT) await saveNow(); };
+async function engine(cmd, q, body){
+  const r = await fetch('/api/engine?' + new URLSearchParams(Object.assign({cmd, iso: st.db.iso}, q)), {method:'POST', headers:{'X-Importer':'1'}, body: body || ''});
+  const j = await r.json(); if (j.error) throw new Error(j.error); return j;
+}
+
+/* ---------- Navigation ---------- */
+function nav(){
+  $('#navList').innerHTML = st.chars.map(c => { const j = st.db.jobs[c.pc]; return `<button class="nav-item" role="tab" data-pc="${c.pc}" aria-selected="${st.page === 'char' && st.pc === c.pc}"><img src="/cache/${st.disc}/av${String(c.pc).padStart(2, '0')}_0.png" alt=""><span class="lbl">${esc(j && j.name || c.name)}</span>${j && j.exported ? '<span class="ico done" title="Exportiert">&#xE73E;</span>' : j && j.touched ? '<span class="ico" style="font-size:12px" title="Bearbeitet">&#xE70F;</span>' : ''}</button>`; }).join('');
+  $('#setBtn').setAttribute('aria-selected', String(st.page === 'set'));
+}
+async function openDisc(path){
+  const old = st.db.iso; st.db.iso = path; st.busy = 'Die Disc wird gelesen …'; if (st.page === 'set') settings();
+  try { const r = await engine('scan'); st.disc = r.disc; st.chars = r.chars; st.models = {}; st.thumbs = {}; st.info = null; st.pc = null; save(false); toast(r.chars.length + ' Charaktere gefunden.'); }
+  catch(e){ if (st.chars.length) st.db.iso = old; toast(e.message, true); }
+  st.busy = ''; nav(); if (st.page === 'set') settings();
+}
+function settings(){
+  st.page = 'set'; stopViewer(); nav();
+  back.set(st.info && st.pc != null ? () => openChar(st.pc) : null);
+  $('#content').innerHTML = `<div class="plain"><div class="page"><header class="page-head"><h1>${st.chars.length ? 'Disc und Einstellungen' : 'PS2-Charaktere importieren'}</h1></header>
+    ${st.chars.length ? '' : '<p class="hint">Wähle zuerst dein PS2-Abbild von Everybody’s Tennis. Danach stehen links alle Charaktere der Disc: ansehen, Kostüme, Mimik und Stimme auswählen und als Paket exportieren.</p>'}
+    <h2 class="set-sect">Disc</h2>
+    <div class="srow"><span class="ico" aria-hidden="true">&#xE958;</span><div class="txt"><b>PS2-Abbild</b><span>${st.busy ? esc(st.busy) : st.db.iso ? esc(st.db.iso) : 'Noch keine ISO-Datei gewählt'}</span></div><div class="ctl"><button class="btn ${st.chars.length ? '' : 'primary'}" id="isoBtn" type="button" ${st.busy ? 'disabled' : ''}>ISO wählen …</button></div></div>
+    <h2 class="set-sect">Export</h2>
+    <div class="srow"><span class="ico" aria-hidden="true">&#xE8B7;</span><div class="txt"><b>Ordner für die Pakete</b><span>${esc(st.db.out)}</span></div><div class="ctl"><button class="btn" id="outBtn" type="button">Ändern …</button></div></div>
+    <h2 class="set-sect">Darstellung</h2>
+    <div class="srow"><span class="ico" aria-hidden="true">&#xE790;</span><div class="txt"><b>Farbmodus</b><span>Wie Windows, hell oder dunkel</span></div><div class="ctl"><select class="fld" id="sTheme"><option value="system">Wie Windows</option><option value="light">Hell</option><option value="dark">Dunkel</option></select></div></div>
+    <p class="hint" style="margin-top:20px">Die Pakete enthalten Spieldaten von deiner Disc. Sie sind nur für dich bestimmt und dürfen nicht veröffentlicht werden.</p></div></div>`;
+  $('#sTheme').value = st.db.theme;
+}
+window.hostReply = (what, v) => { if (what === 'iso') openDisc(v); else if (what === 'folder') { st.db.out = v; save(false); st.page === 'set' ? settings() : panel(); } };
+
+/* ---------- Charakter ---------- */
+function stopViewer(){ if (V) V.m = null; V = null; stopAudio(); }
+async function openChar(pc){
+  const my = ++seq; stopViewer(); st.pc = pc; st.page = 'char'; back.set(null);
+  if (!st.db.jobs[pc]) st.db.jobs[pc] = defaults(pc);
+  if (!job().voice.map.n) { job().voice.map.n = defaults(pc).voice.map.n; job().exported = ''; save(false); }  // Auswahl von vor dieser Liste
+  nav(); const nm = st.chars.find(c => c.pc === pc).name;
+  if (!st.info || st.info.pc !== pc) {
+    $('#content').innerHTML = `<div class="wait"><div class="ring"></div><div>${esc(nm)} wird von der Disc gelesen …</div></div>`;
+    try { const r = await engine('load', {pc}); if (my !== seq) return; r.pc = pc; st.info = r; st.models = {}; st.thumbs = {}; if (r.errors.length) toast(r.errors[0], true); }
+    catch(e){ if (my !== seq) return; $('#content').innerHTML = `<div class="wait"><span class="ico" style="font-size:32px">&#xE783;</span><div>${esc(e.message)}</div></div>`; return; }
+  }
+  st.cos = st.info.costumes.includes(job().first) ? job().first : st.info.costumes[0] || 0; st.anim = pid(pc) + '_pose';
+  $('#content').innerHTML = `<div class="work"><section class="stage" aria-label="3D-Vorschau"><canvas id="cv" title="Ziehen: drehen, Mausrad: Größe, Doppelklick: zurücksetzen"></canvas><div class="prog"><i id="pr"></i></div>
+      <div class="bar"><button class="btn icon-btn" id="play" type="button" title="Anhalten / abspielen (Leertaste)" aria-label="Anhalten oder abspielen"><span class="ico" aria-hidden="true">&#xE769;</span></button><span class="t-sub" id="what"></span>
+      <span class="seg"><button type="button" data-look="0">Ganz</button><button type="button" data-look="1">Gesicht</button></span></div></section>
+    <section class="side"><header class="page-head"><h1>${esc(job().name || nm)}</h1><div class="head-end"><button class="btn primary" id="exp" type="button"><span class="ico" aria-hidden="true">&#xEDE1;</span>Exportieren</button></div>
+      <div class="pivot" role="tablist">${[['kostuem','Kostüme'],['mimik','Mimik'],['bewegung','Bewegungen'],['stimme','Stimme'],['angaben','Angaben']].map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${st.tab === k}">${l}</button>`).join('')}</div></header><div class="panel" id="panel"></div></section></div>`;
+  try { V = new Viewer($('#cv')); } catch(e){ toast(e.message, true); return; }
+  V.onframe = f => { const p = $('#pr'); if (p) p.style.width = Math.min(100, 100 * f) + '%'; };
+  try { const m = await model(st.cos); if (my !== seq) return; V.show(m); } catch(e){ toast(e.message, true); return; }
+  look(st.tab === 'mimik'); panel(); thumbs(my);
+}
+async function model(c){ if (!st.models[c]) { const p = st.info.path, r = await fetch(`/cache/${p}/c${String(c).padStart(2, '0')}.ps2c`); if (!r.ok) throw new Error('Kostüm ' + (c + 1) + ' fehlt.'); const m = parsePs2c(await r.arrayBuffer()); if (st.info.path === p) st.models[c] = m; return m; } return st.models[c]; }
+async function thumbs(my){
+  const cv = document.createElement('canvas'); cv.width = 240; cv.height = 320; let T; try { T = new Viewer(cv, true); } catch(e){ return; }
+  for (const c of st.info.costumes) { if (my !== seq) break; if (st.thumbs[c]) continue; try { const m = await model(c); if (my !== seq) break; st.thumbs[c] = T.still_(m, pid(st.pc) + '_pose', .6, false); const i = $(`.co[data-c="${c}"] img`); if (i) i.src = st.thumbs[c]; } catch(e){} }
+  const x = T.gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext();
+}
+function look(face){ if (!V || !V.m) return; V.look(face); $$('[data-look]').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.look === '1') === !!face))); }
+function run(n){ st.anim = n; if (!V || !V.m) return; V.play(n); what(); }
+function what(){ const s = SIT.find(x => x[0] === st.sit); $('#what').textContent = `Kostüm ${st.cos + 1} · ${mname(st.anim || '')}${st.tab === 'mimik' ? ' · ' + s[1] : ''}`; }
+function applyFace(){ if (!V) return; const e = job().expr[st.sit]; const w = e.own ? e.w : fixed(st.sit); V.expr = st.tab === 'mimik' && w ? Object.assign({}, w) : null; }
+const tgl = (id, on, attr) => `<button class="tgl" type="button" role="switch" aria-checked="${!!on}" ${attr || `data-tgl="${id}"`}><span class="lbl">${on ? 'Ein' : 'Aus'}</span><span class="track"></span></button>`;
+
+function panel(){
+  if (st.page !== 'char' || !V || !$('#panel')) return;
+  const j = job(), P = $('#panel'); $$('[data-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === st.tab)));
+  if (st.tab === 'kostuem') {
+    if (!V.anim) run(pid(st.pc) + '_pose');
+    P.innerHTML = [0, 5].map(o => `<h2 class="set-sect">${o ? 'Zweites' : 'Erstes'} Kostüm</h2><div class="cos">${range(5).map(k => { const c = o + k, on = j.costumes.includes(c), ok = st.info.costumes.includes(c); return `<div class="co ${on ? 'on' : 'off'} ${c === st.cos ? 'view' : ''}" data-c="${c}" role="button" tabindex="${ok ? 0 : -1}" aria-label="Kostüm ${c + 1} ansehen"><img alt="" src="${st.thumbs[c] || 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=='}">${ok ? `<button class="ck ico" type="button" role="checkbox" aria-checked="${on}" aria-label="Kostüm ${c + 1} übernehmen" title="Übernehmen">${on ? '&#xE73A;' : '&#xE739;'}</button>` : ''}Farbe ${k + 1}<span class="st">${j.first === c ? 'Standard' : ''}</span></div>`; }).join('')}</div>`).join('') +
+      `<div class="tools"><span class="t-sub">${j.costumes.length} von 10 ausgewählt</span><span class="spacer"></span><button class="btn" id="cAll" type="button">${j.costumes.length === 10 ? 'Keine' : 'Alle'} auswählen</button><button class="btn" id="cFirst" type="button" ${j.costumes.includes(st.cos) && j.first !== st.cos ? '' : 'disabled'}>Gezeigtes als Standard</button></div>`;
+  } else if (st.tab === 'mimik') {
+    const e = j.expr[st.sit], fs = Object.keys(V.m.faces).filter(f => f !== 'blink_eye');
+    P.innerHTML = `<p class="hint">Für jede Lage im Spiel: die Mimik, die der Charakter auf der PS2 hat, oder eine eigene Mischung aus seinen Gesichtsausdrücken.</p>
+      <div class="sits">${SIT.map(([k, l]) => `<button class="btn" type="button" data-sit="${k}" aria-pressed="${st.sit === k}">${j.expr[k].own ? '<span class="dot" title="Eigene Mischung"></span>' : ''}${l}</button>`).join('')}</div>
+      <div class="srow"><span class="ico" aria-hidden="true">&#xE76E;</span><div class="txt"><b>${esc(SIT.find(x => x[0] === st.sit)[1])}</b><span>${e.own ? 'Eigene Mischung' : fixed(st.sit) ? 'Lächeln der PS2, wie im Spiel (die Mimik zum Satzjubel wirkt beim Gehen wütend)' : 'Original der PS2 zur Bewegung „' + esc(mname(st.anim)) + '“'}</span></div><div class="ctl"><span class="seg"><button type="button" data-own="0" aria-pressed="${!e.own}">Original</button><button type="button" data-own="1" aria-pressed="${e.own}">Eigene Mischung</button></span></div></div>
+      ${e.own ? `<div class="card pad" style="margin-top:8px">${fs.map(f => `<label class="sl"><span>${FACE[f] || f}</span><input type="range" min="0" max="100" step="5" value="${Math.round(100 * (e.w[f] || 0))}" data-face="${f}"><output>${Math.round(100 * (e.w[f] || 0))} %</output></label>`).join('')}
+        <div class="tools" style="margin:12px 0 0"><button class="btn" id="fZero" type="button">Zurücksetzen</button><button class="btn" id="fCopy" type="button" aria-haspopup="menu">Übernehmen für …</button></div></div>` : ''}`;
+  } else if (st.tab === 'bewegung') {
+    const mo = j.motion;
+    P.innerHTML = `<div class="srow"><span class="ico" aria-hidden="true">&#xE716;</span><div class="txt"><b>Grundlage im PSP-Spiel</b><span>Dieser Charakter liefert Werte und die Bewegungen, die es auf der PS2 nicht gibt</span></div><div class="ctl"><select class="fld" id="slot"><option value="-1">Noch offen</option>${PSP.map((n, i) => `<option value="${i}" ${j.slot === i ? 'selected' : ''}>${n}${i === 5 && st.pc !== 2 ? ' (nutzt schon Jun)' : ''}</option>`).join('')}</select></div></div>
+      ${[['shots','Eigene Schläge','Vorhand, Rückhand, Volley, Schmetterball von der PS2'],['serve','Eigener Aufschlag','Ballwurf und Aufschlag von der PS2'],['cheer','Eigene Reaktionen','Jubel nach einem Punkt und in der Siegerszene. Nach einem verlorenen Punkt gilt die Bewegung der Grundlage'],['pose','Eigene Pose in der Auswahl','Die Pose aus der PS2-Charakterauswahl']].map(([k, a, b]) => `<div class="srow"><span class="ico" aria-hidden="true">&#xE805;</span><div class="txt"><b>${a}</b><span>${b}</span></div><div class="ctl">${tgl(k, mo[k])}</div></div>`).join('')}
+      ${MOV.map(([t, re]) => `<h2 class="set-sect">${t}</h2>${V.m.anims.filter(a => re.test(a.name) && a.dur > .05 && !a.name.endsWith('serve_ad00_ball')).map(a => `<div class="mo ${a.name === st.anim ? 'cur' : ''}"><button class="nm" type="button" data-run="${a.name}" title="${a.name}">${esc(mname(a.name))} <span class="t-sub">${a.dur.toFixed(1).replace('.', ',')} s</span></button><button class="btn small subtle" type="button" data-skip="${a.name}" title="Einzelne Bewegung nicht verwenden, dann gilt die der Grundlage">${mo.skip.includes(a.name) ? 'Nicht verwenden' : 'Verwenden'}</button></div>`).join('')}`).join('')}`;
+  } else if (st.tab === 'stimme') {
+    const v = j.voice, L = st.info.voices[v.lang]; const [, , ev] = SETS.find(s => s[0] === st.set);
+    if (!L) { P.innerHTML = '<div class="empty">Für diesen Charakter sind keine Stimmen lesbar.</div>'; return; }
+    const opt = Object.keys(BANK).map(b => `<optgroup label="${BANK[b]}">${L[b].map((s, n) => `<option value="${b}:${n}">${BANK[b]} · ${n + 1} (${s.toFixed(1).replace('.', ',')} s)</option>`).join('')}</optgroup>`).join('');
+    P.innerHTML = `<div class="srow"><span class="ico" aria-hidden="true">&#xF2B7;</span><div class="txt"><b>Sprachfassung</b><span>Die Disc enthält sechs Aufnahmen der Stimme</span></div><div class="ctl"><select class="fld" id="lang">${LANG.filter(l => st.info.voices[l[0]]).map(l => `<option value="${l[0]}" ${l[0] === v.lang ? 'selected' : ''}>${l[1]}</option>`).join('')}</select></div></div>
+      ${[['pitch','Tonhöhe im Einzel'],['dpitch','Tonhöhe im Doppel']].map(([k, l]) => `<div class="srow"><span class="ico" aria-hidden="true">&#xE8D6;</span><div class="txt"><b>${l}</b><span>100 % klingt wie Jun im Spiel, kleiner ist tiefer</span></div><div class="ctl" style="width:260px;flex-wrap:nowrap"><input type="range" min="70" max="130" value="${v[k]}" data-pitch="${k}" aria-label="${l}"><output style="width:48px;text-align:right">${v[k]} %</output></div></div>`).join('')}
+      <h2 class="set-sect">Welcher Ton wann?</h2><p class="hint">${st.pc === 2 ? (st.set === 'n' ? 'Vorbelegt ist die Zuordnung, die für Jun im Spiel eingebaut ist.' : 'Vorbelegt ist die Zuordnung, die du für Jun im Spiel geprüft hast.') : 'Vorbelegt ist die Reihenfolge der Disc. Ob sie inhaltlich passt, bitte anhören, vor allem im Doppel und bei „Punkt verloren“.'} ${st.set === 'n' ? 'Diese Töne kommen nach dem Match, in der Umkleide und in den Auswahlmenüs. Eine gute Bewertung nutzt „Zufrieden 1“ aus Einzel A.' : 'Das Spiel wechselt zwischen A und B.'}</p>
+      <div class="tools"><span class="seg">${SETS.map(s => `<button type="button" data-set="${s[0]}" aria-pressed="${st.set === s[0]}">${s[1]}</button>`).join('')}</span><span class="spacer"></span><button class="btn" id="vReset" type="button">Vorgabe</button></div>
+      <table class="vt"><tbody>${ev.map((n, i) => `<tr><td><b>${n}</b></td><td style="width:240px"><select class="fld" data-ev="${i}" aria-label="Ton für ${n}"><option value="">Kein Ton</option>${opt}</select></td><td style="width:36px"><button class="btn icon-btn" type="button" data-hear="${i}" aria-label="${n} anhören"><span class="ico" aria-hidden="true">&#xE768;</span></button></td></tr>`).join('')}</tbody></table>
+      <h2 class="set-sect">Alle Töne der Disc</h2>${Object.keys(BANK).map(b => `<div class="t-sub">${BANK[b]}</div><div class="bank">${L[b].map((s, n) => `<button class="btn" type="button" data-tone="${b}:${n}"><span class="ico" aria-hidden="true">&#xE768;</span>${n + 1}</button>`).join('')}</div>`).join('')}`;
+    $$('[data-ev]', P).forEach(s => { const m = v.map[st.set][+s.dataset.ev]; s.value = m ? m.join(':') : ''; });
+  } else {
+    P.innerHTML = `<div class="field" style="margin:4px 0 16px"><label for="nm">Name im Spiel</label><input id="nm" maxlength="12" value="${esc(j.name)}"></div>
+      <div class="field"><label for="nt">Hinweise für den Einbau</label><textarea id="nt" placeholder="z. B. was dir wichtig ist oder nicht passt">${esc(j.note)}</textarea></div>
+      <h2 class="set-sect">Paket</h2>
+      <div class="srow"><span class="ico" aria-hidden="true">&#xE8B7;</span><div class="txt"><b>Ordner</b><span>${esc(st.db.out)}</span></div><div class="ctl"><button class="btn" id="outBtn" type="button">Ändern …</button></div></div>
+      <div class="srow"><span class="ico" aria-hidden="true">&#xE9D5;</span><div class="txt"><b>Inhalt</b><span>${j.costumes.length} Kostüme, ${Object.values(j.expr).filter(x => x.own).length} eigene Mimiken, ${new Set(Object.values(j.voice.map).flat().filter(Boolean).map(String)).size} Töne, Grundlage ${j.slot < 0 ? 'noch offen' : PSP[j.slot]}</span></div></div>
+      <div class="srow"><span class="ico" aria-hidden="true">&#xE777;</span><div class="txt"><b>Neu anfangen</b><span>Alle Entscheidungen für diesen Charakter auf die Vorgabe setzen</span></div><div class="ctl"><button class="btn" id="reset" type="button">Zurücksetzen</button></div></div>`;
+  }
+  applyFace(); what();
+}
+function sitRun(){ const n = SIT.find(x => x[0] === st.sit)[2].replace('%', pid(st.pc)); run(V.m.anims.some(a => a.name === n) ? n : pid(st.pc) + '_pose'); }
+async function wear(c){ st.cos = c; try { const m = await model(c); if (V && st.cos === c) { const y = V.view.yaw; V.show(m); V.play(st.anim, true); look(V.face); V.view.yaw = y; panel(); } } catch(e){ toast(e.message, true); } }
+
+/* ---------- Töne ---------- */
+function stopAudio(){ if (audio) { audio.pause(); audio = null; } }
+function hear(m){ stopAudio(); if (!m) return; const v = job().voice; audio = new Audio(`/cache/${st.info.path}/ton/${v.lang}/${m[0]}${String(m[1]).padStart(2, '0')}.wav`); audio.preservesPitch = false; audio.playbackRate = v[m[0][0] === 'd' ? 'dpitch' : 'pitch'] / 100; audio.play().catch(() => toast('Der Ton lässt sich nicht abspielen.', true)); }
+
+async function doExport(){
+  const j = job(), b = $('#exp'); if (!b || b.disabled) return;
+  if (!j.costumes.length) { toast('Wähle mindestens ein Kostüm aus.', true); return; }
+  b.disabled = true; b.lastChild.textContent = 'Exportiert …';
+  try { const pc = st.pc, r = await engine('export', {out: st.db.out}, JSON.stringify(j)); st.db.jobs[pc].exported = new Date().toISOString(); save(false); nav();
+    toast(`Paket fertig: ${r.folder} (${r.files} Dateien, ${(r.size / 1048576).toFixed(0)} MB)`, false, {label:'Ordner öffnen', fn: () => hostPost({cmd:'showExport'})}); }
+  catch(e){ toast(e.message, true); }
+  if (b.isConnected) { b.disabled = false; b.lastChild.textContent = 'Exportieren'; }
+}
+
+/* ---------- Ereignisse ---------- */
+document.addEventListener('click', e => {
+  const q = s => e.target.closest(s); let x;
+  if (x = q('[data-pc]')) return void (+x.dataset.pc === st.pc && st.page === 'char' || openChar(+x.dataset.pc));
+  if (q('#setBtn')) { seq++; return settings(); }
+  if (q('#isoBtn')) return void hostPost({cmd:'pickIso'});
+  if (q('#outBtn')) return void hostPost({cmd:'pickFolder'});
+  if (st.page !== 'char' || !V) return;
+  const j = job();
+  if (q('#exp')) return void doExport();
+  if (x = q('[data-tab]')) { stopAudio(); st.tab = x.dataset.tab; if (st.tab === 'mimik') { sitRun(); look(true); } else look(false); return panel(); }
+  if (x = q('[data-look]')) return look(x.dataset.look === '1');
+  if (q('#play')) return toggle();
+  if (x = q('.co .ck')) { const c = +x.closest('.co').dataset.c; j.costumes = j.costumes.includes(c) ? j.costumes.filter(n => n !== c) : [...j.costumes, c].sort((a, b) => a - b); if (!j.costumes.includes(j.first)) j.first = j.costumes[0] ?? 0; save(); return panel(); }
+  if (x = q('.co')) { const c = +x.dataset.c; if (st.info.costumes.includes(c)) wear(c); return; }
+  if (q('#cAll')) { j.costumes = j.costumes.length === 10 ? [] : st.info.costumes.slice(); if (!j.costumes.includes(j.first)) j.first = j.costumes[0] ?? 0; save(); return panel(); }
+  if (q('#cFirst')) { j.first = st.cos; save(); return panel(); }
+  if (x = q('[data-sit]')) { st.sit = x.dataset.sit; sitRun(); return panel(); }
+  if (x = q('[data-own]')) { j.expr[st.sit].own = x.dataset.own === '1'; save(); return panel(); }
+  if (q('#fZero')) { j.expr[st.sit].w = {}; save(); return panel(); }
+  if (x = q('#fCopy')) return void CM.openAt(x, SIT.filter(s => s[0] !== st.sit).map(s => ({label: s[1], act: () => { j.expr[s[0]] = {own: true, w: Object.assign({}, j.expr[st.sit].w)}; save(); panel(); toast(`Mischung für „${s[1]}“ übernommen.`); }})));
+  if (x = q('[data-tgl]')) { j.motion[x.dataset.tgl] = !j.motion[x.dataset.tgl]; save(); return panel(); }
+  if (x = q('[data-run]')) { run(x.dataset.run); $$('.mo').forEach(m => m.classList.toggle('cur', m.contains(x))); return; }
+  if (x = q('[data-skip]')) { const n = x.dataset.skip, s = j.motion.skip; j.motion.skip = s.includes(n) ? s.filter(y => y !== n) : [...s, n]; x.textContent = j.motion.skip.includes(n) ? 'Nicht verwenden' : 'Verwenden'; return save(); }
+  if (x = q('[data-set]')) { st.set = x.dataset.set; return panel(); }
+  if (x = q('[data-hear]')) return hear(j.voice.map[st.set][+x.dataset.hear]);
+  if (x = q('[data-tone]')) { const [b, n] = x.dataset.tone.split(':'); return hear([b, +n]); }
+  if (q('#vReset')) { const o = j.voice.map[st.set]; j.voice.map[st.set] = defaults(st.pc).voice.map[st.set]; save(); panel(); return toast('Vorgabe eingesetzt.', false, {label:'Rückgängig', fn: () => { j.voice.map[st.set] = o; save(); panel(); }}); }
+  if (q('#reset')) { const pc = st.pc, o = st.db.jobs[pc]; st.db.jobs[pc] = defaults(pc); save(false); nav(); openChar(pc); return toast('Zurückgesetzt.', false, {label:'Rückgängig', fn: () => { st.db.jobs[pc] = o; save(false); nav(); if (st.pc === pc) openChar(pc); }}); }
+});
+document.addEventListener('input', e => {
+  const t = e.target, j = job();
+  if (t.dataset.face) { j.expr[st.sit].w[t.dataset.face] = t.value / 100; t.nextElementSibling.textContent = t.value + ' %'; applyFace(); save(); }
+  else if (t.dataset.pitch) { j.voice[t.dataset.pitch] = +t.value; t.nextElementSibling.textContent = t.value + ' %'; save(); }
+  else if (t.id === 'nm') { j.name = t.value.trim(); $('.side h1').textContent = j.name || '–'; nav(); save(); }
+  else if (t.id === 'nt') { j.note = t.value; save(); }
+});
+document.addEventListener('change', e => {
+  const t = e.target, j = job();
+  if (t.id === 'sTheme') { st.db.theme = t.value; hostPost({cmd:'theme', value: t.value}); save(false); }
+  else if (t.id === 'slot') { j.slot = +t.value; save(); }
+  else if (t.id === 'lang') { j.voice.lang = t.value; save(); panel(); }
+  else if (t.dataset.ev) { const m = t.value ? t.value.split(':') : null; j.voice.map[st.set][+t.dataset.ev] = m ? [m[0], +m[1]] : null; save(); hear(j.voice.map[st.set][+t.dataset.ev]); }
+});
+function toggle(){ V.playing = !V.playing; $('#play .ico').innerHTML = V.playing ? '&#xE769;' : '&#xE768;'; }
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.matches('.co')) return e.target.click();
+  if (e.target.closest('input,select,textarea,button')) return;
+  if (e.key === ' ' && V) { e.preventDefault(); toggle(); }
+});
+document.addEventListener('contextmenu', e => { if (!e.target.closest('input,textarea')) e.preventDefault(); });
+
+(async () => {
+  try { Object.assign(st.db, await (await fetch('/api/data?name=auswahl')).json()); if (!st.db.jobs) st.db.jobs = {}; } catch(e){ toast('Die gespeicherte Auswahl ist nicht lesbar.', true); }
+  if (!st.db.out) try { st.db.out = (await (await fetch('/api/defaults')).json()).out; } catch(e){}
+  settings(); if (st.db.iso) await openDisc(st.db.iso);
+})();
+</script>
+</body>
+</html>

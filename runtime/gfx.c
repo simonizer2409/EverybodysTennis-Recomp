@@ -17,6 +17,7 @@ static void present(void) {
 
 // --debug: once per second, how often the game waits for vblank and flips (frame pacing)
 static int g_n_vbs, g_n_vb, g_n_flip;
+uint32_t g_flips;  // frames shown so far (sceDisplaySetFrameBuf)
 static uint32_t g_ra_vbs, g_ra_vb;
 static void pacing_stat(void) {
     static uint64_t t0;
@@ -32,6 +33,7 @@ static void sceDisplaySetMode(Ctx *c) { RET(0); }
 static void sceDisplaySetFrameBuf(Ctx *c) {
     if (A0) { g_fb_addr = A0; g_fb_stride = A1; g_fb_fmt = A2; }
     g_n_flip++;
+    g_flips++;
     RET(0);
 }
 static void sceDisplayGetFrameBuf(Ctx *c) {

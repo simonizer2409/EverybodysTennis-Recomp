@@ -1196,10 +1196,15 @@ static void draw_line(const Vtx *a, const Vtx *b, int through) {
 
 #define MAXV 65536
 static Vtx g_vtx[MAXV];
+// ps2char.c (character select): moves or re-maps the vertices of one primitive after the transform
+void (*g_vtx_hook)(void *v, int n);
 
 int g_ge_dump;  // >0: log the next N primitives (debugging, --ge-dump-at)
 
 static void dump_prim(int type, int count, const VtxFmt *f, const Vtx *v0) {
+    extern uint32_t g_ge_call;
+    log_msg("PRIMX call %08X vaddr %08X world %.2f %.2f %.2f bones %d", g_ge_call,
+            (R(GE_BASE) << 8 & 0x0F000000) | (R(GE_VADDR) & 0xFFFFFF), g_ge.world[9], g_ge.world[10], g_ge.world[11], g_ge.bonen);
     log_msg("PRIM t%d n%d vt%06X thr%d tex%d fmt%d %dx%d @%08X func%d clut%X | blend%d %X ztest%d/%d atest%d %X clear%d | fb %08X w%d fmt%d sc %d,%d-%d,%d | v0 %.1f %.1f %.2f w%.2f uv %.2f %.2f c %.2f %.2f %.2f %.2f",
             type, count, R(GE_VTYPE), f->through, R(GE_TEXTUREMAPENABLE) & 1, R(GE_TEXFORMAT) & 15,
             1 << (R(GE_TEXSIZE0) & 15), 1 << ((R(GE_TEXSIZE0) >> 8) & 15),
@@ -1234,6 +1239,7 @@ static void do_prim(uint32_t data) {
     // advance pointers like the hardware
     if (f.idx) g_ge.regs[GE_IADDR] = (iaddr + count * (f.idx == 1 ? 1 : f.idx == 2 ? 2 : 4)) & 0xFFFFFF;
     else g_ge.regs[GE_VADDR] = (vaddr + count * f.size * f.nmorph) & 0xFFFFFF;
+    if (g_vtx_hook) g_vtx_hook(g_vtx, count);
     int th = f.through;
     int flat = (R(GE_SHADEMODE) & 1) == 0;
     g_stat_prims++;
@@ -1294,6 +1300,8 @@ static void load_clut(uint32_t data) {
     g_clut_gen++;
 }
 
+void render_prim(uint32_t data) { do_prim(data); }
+
 void ge_cmd(uint32_t cmd, uint32_t data, uint32_t raw) {
     (void)raw;
     switch (cmd) {
@@ -1309,7 +1317,12 @@ void ge_cmd(uint32_t cmd, uint32_t data, uint32_t raw) {
     case GE_BONEMATRIXDATA: if (g_ge.bonen < 96) g_ge.bone[g_ge.bonen++] = f24(data); break;
     case GE_TRANSFERSTART: g_ge.regs[cmd] = data; block_transfer(); return;
     case GE_LOADCLUT: g_ge.regs[cmd] = data; load_clut(data); return;
-    case GE_PRIM: g_ge.regs[cmd] = data; do_prim(data); return;
+    case GE_PRIM: {
+        int ps2char_prim(uint32_t data);  // ps2char.c: PS2 character in place of a PSP player
+        g_ge.regs[cmd] = data;
+        if (!ps2char_prim(data)) do_prim(data);
+        return;
+    }
     case GE_BEZIER: case GE_SPLINE: {
         static int warned;
         if (!warned++) log_msg("GE: bezier/spline patches not implemented");

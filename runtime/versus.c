@@ -36,6 +36,7 @@ extern uint32_t g_vs_pad_fn, g_vs_player_fn, g_vs_free_fn, g_vs_hub_fn, g_vs_cto
 // one of the main / Tennis-Solo menus (which the story mode and everything else pass) clears it.
 #define FREE_FN     0x08A6164Cu
 #define HUB_FN      0x089E7F20u
+#define AVATAR_FN   0x0893B914u  // the story mode's clubs: a figure walking there, once a frame (a0 = Avatar)
 
 uint32_t g_vs_pad_fn = PAD_FN, g_vs_player_fn = PLAYER_FN, g_vs_free_fn = FREE_FN, g_vs_hub_fn = HUB_FN;
 static int g_free_play;
@@ -112,6 +113,7 @@ static uint64_t g_seen_from, g_last_update;
 static int g_max_index;
 
 static void player_hit(Ctx *c) {
+    { void ps2sel_match(void); ps2sel_match(); }  // ps2char.c: a match runs (the menus' figures are over)
     if (!versus_enabled() || !g_pad2) return;
     uint32_t pl = c->r[4];
     uint64_t now = kernel_time_us();
@@ -200,6 +202,7 @@ uint32_t g_vs_ov_fn[12] = { OV_PANEL_FN, OV_PANEL2_FN, OV_ATTR_FN, OV_TEXT_FN, O
 void versus_hit(Ctx *c, uint32_t a) {
     if (a == g_vs_pad_fn) pad_hit(c);
     else if (a == g_vs_player_fn) player_hit(c);
+    else if (a == AVATAR_FN) { void ps2char_avatar(uint32_t); ps2char_avatar(c->r[4]); }  // ps2char.c
     else if (a == g_vs_free_fn) {
         g_free_obj = c->r[4];
         g_free_sp = c->r[29];
@@ -241,8 +244,15 @@ void versus_hit(Ctx *c, uint32_t a) {
         }
     }
     else if (a == OV_TEXT_FN) { if (g_ov_name) ov_name_hit(c); }
-    else if (a == g_vs_ov_fn[0] || a == g_vs_ov_fn[1] || a == g_vs_ov_fn[2] || a == g_vs_ov_fn[4] || a == g_vs_ov_fn[5]) ov_hit(c, a);
-    else if (g_free_play && !g_taken) { log_msg("versus: left free play"); g_free_play = 0; g_pass = 0; g_have_p1 = g_have_p2 = 0; g_last_step = -1; g_free_obj = 0; }
+    else if (a == g_vs_ov_fn[0] || a == g_vs_ov_fn[1] || a == g_vs_ov_fn[2] || a == g_vs_ov_fn[4] || a == g_vs_ov_fn[5]) {
+        if (a == OV_PANEL_FN || a == OV_PANEL2_FN || a == OV_ATTR_FN) { void ps2sel_overview(int); ps2sel_overview(1); }  // ps2char.c
+        ov_hit(c, a);
+    }
+    else if (a == g_vs_hub_fn && !g_taken) {
+        { void ps2sel_hub(void); ps2sel_hub(); }  // ps2char.c
+        if (!g_free_play) return;
+        void ps2sel_overview(int); ps2sel_overview(0); log_msg("versus: left free play"); g_free_play = 0; g_pass = 0; g_have_p1 = g_have_p2 = 0; g_last_step = -1; g_free_obj = 0;
+    }
 }
 
 // menus of free play: controller 2 may help (e.g. pick the opponent) while nobody plays
@@ -284,6 +294,22 @@ static int two_player_setup(void) { return versus_enabled() && g_free_play && !R
 static int g_again;  // player 1 has chosen: the character select starts again for player 2
 static void select_hit(uint32_t obj) {
     g_last_step = 5;
+    { void ps2sel_select(uint32_t obj); ps2sel_select(obj); }  // ps2char.c: the PS2 page of the grid
+    {   // --trace-motion: which words of the character select object change (cursor, character)
+        extern int g_trace_motion;
+        static uint32_t prev[0x800 / 4], seen_obj;
+        static uint16_t changes[0x800 / 4];
+        if (g_trace_motion) {
+            if (obj != seen_obj) { seen_obj = obj; memset(changes, 0, sizeof(changes)); for (int i = 0; i < 0x200; i++) prev[i] = RD32(obj + 4 * i); log_msg("select: obj %08x", obj); }
+            for (int i = 0; i < 0x200; i++) {
+                uint32_t v = RD32(obj + 4 * i);
+                if (v == prev[i]) continue;
+                if (changes[i] < 0xFFFF) changes[i]++;
+                if (changes[i] <= 40) log_msg("select: +%03x %08x -> %08x (state %u)", 4 * i, prev[i], v, RD32(obj + 112));
+                prev[i] = v;
+            }
+        }
+    }
     // state +112, next state +116: 4 characters, 5 locker, 7 chosen, 37 leave for the overview
     if (g_again && RD32(obj + 116) == 37) {
         g_again = 0;
@@ -431,7 +457,7 @@ static void ww_arm(void) {
 
 // shown by the game in its own font: default name in the game's language
 static void p2_name(char *name, int n) {
-    const char *def = settings_game_language() == 4 ? "Spieler 2" : "Player 2";
+    const char *def = (const char *[]){ "Player 2", "Joueur 2", "Jugador 2", "Spieler 2", "Giocatore 2" }[settings_text_language()];
     char ini[MAX_PATH];
     snprintf(ini, sizeof(ini), "%s\\tennis.ini", io_root());
     GetPrivateProfileStringA("multiplayer", "name2", def, name, n, ini);
@@ -464,6 +490,11 @@ uint32_t g_vs_after_sp;
 // 1 keep entry 0 (choice confirmed), 2 entry 1 <- player 2, 3 entry 0 <- player 1
 static void slotset_hit(Ctx *c) {
     if (g_debug) log_msg("versus: setup entry %u set (ra %08X)", c->r[4], c->r[31]);
+    if (c->r[31] == COMMIT_RA && c->r[4] == 0 && !platform_last_was_back()) {
+        void ps2sel_commit(int n);  // ps2char.c: chosen on the PS2 page or not (player 2: second pass)
+        if (!g_free_play) { void ps2sel_story(void); ps2sel_story(); }
+        ps2sel_commit(two_player_setup() && g_pass >= 1 ? 1 : 0);
+    }
     if (!two_player_setup()) return;
     int what = 0;
     if (c->r[31] == COMMIT_RA && c->r[4] == 0) {

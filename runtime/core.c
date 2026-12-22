@@ -257,6 +257,8 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--input") && i + 1 < argc) { void platform_load_input_script(const char *); platform_load_input_script(argv[i + 1]); }
         if (!strcmp(argv[i], "--shots-from") && i + 1 < argc) g_shot_from = atoi(argv[i + 1]);
         if (!strcmp(argv[i], "--trace-hle")) g_log_hle = 1;
+        if (!strcmp(argv[i], "--trace-motion")) { extern int g_trace_motion; g_trace_motion = 1; }
+        if (!strcmp(argv[i], "--dump-motion")) { extern int g_trace_motion; g_trace_motion = 2; }
         else if (!strcmp(argv[i], "--shots") && i + 1 < argc) g_shot_every = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--exit-after") && i + 1 < argc) g_exit_after_us = (uint64_t)atoi(argv[++i]) * 1000000ull;
         else if (!strcmp(argv[i], "--root") && i + 1 < argc) strncpy(g_root, argv[++i], sizeof(g_root) - 1);
@@ -284,6 +286,12 @@ int main(int argc, char **argv) {
     io_init(g_root);
     kernel_init();
     ge_init();
+    {   // PS2 character exported from the user's PS2 disc (tools/ps2/jun_export.py), optional
+        void ps2char_init(const char *path);
+        char p2[MAX_PATH + 32];
+        snprintf(p2, sizeof(p2), "%s/ps2/jun.ps2c", g_root);
+        ps2char_init(p2);
+    }
     platform_init();
     audio_init();
 

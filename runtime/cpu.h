@@ -33,6 +33,7 @@ void versus_hit(struct Ctx *c, uint32_t a);
     (a) == 0x088AA7B8u || \
     (a) == 0x08A6164Cu || \
     (a) == 0x089E7F20u || \
+    (a) == 0x0893B914u || \
     (a) == 0x088A54A8u || \
     (a) == 0x08980C50u || \
     (a) == 0x08981740u || \
@@ -59,6 +60,12 @@ void trace_dump(const char *why);
 void hook_aspect(struct Ctx *c);  // native patches (patches.c, tools/recomp.py HOOKS)
 void hook_aspect_x(struct Ctx *c);
 void aspect_set(float ratio);
+void hook_motion(struct Ctx *c);  // --trace-motion (patches.c)
+typedef struct { int32_t mot[2]; uint32_t data[2]; int loop[2]; float weight[2], time[2]; float m[16]; } PlayerAnim;
+void player_seen(uint32_t obj);
+uint32_t player_obj(int i);                     // players met by hook_motion, 0 = none
+int player_anim(uint32_t obj, PlayerAnim *pa);  // 0 if the player has no model yet
+const char *psp_motion_name(int32_t n);         // name in the game's motion table, "-" / "?" if none
 
 typedef void (*GuestFn)(Ctx *c);
 typedef struct { uint32_t addr; GuestFn fn; } FuncEntry;

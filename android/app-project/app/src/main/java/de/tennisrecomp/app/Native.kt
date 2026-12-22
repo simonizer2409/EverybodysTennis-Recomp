@@ -24,4 +24,6 @@ object Native {
 object Btn {
     const val SELECT = 0x1; const val START = 0x8; const val UP = 0x10; const val RIGHT = 0x20; const val DOWN = 0x40; const val LEFT = 0x80
     const val L = 0x100; const val R = 0x200; const val TRIANGLE = 0x1000; const val CIRCLE = 0x2000; const val CROSS = 0x4000; const val SQUARE = 0x8000
+    /** not on the PSP: they switch between the PSP and the PS2 characters, elsewhere they are L / R */
+    const val L2 = 0x10000; const val R2 = 0x20000
 }

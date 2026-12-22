@@ -1,0 +1,317 @@
+/* =====================================================================
+   Windows-11-Design (Fluent) fuer HTML-Oberflaechen in der WebView2-Huelle
+   Herkunft: Filmtracker. Nur die Bausteine behalten, die die App braucht.
+   ===================================================================== */
+
+/* ---------- Farben & Masse (hell / dunkel) ---------- */
+:root{
+  --accent-l:#005FB8; --accent-d:#60CDFF;            /* werden von der Huelle durch die Windows-Akzentfarbe ersetzt */
+  --font-ui:"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-head:"Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --icons:"Segoe Fluent Icons", "Segoe MDL2 Assets";
+  --radius:4px; --radius-l:8px;
+  --bg:#F3F3F3; --bg-foot:#F3F3F3; --layer:#F9F9F9;
+  --card:rgba(255,255,255,.86);                      /* Karten deutlich heller als der Hintergrund (wie Einstellungen) */
+  --layer-fill:rgba(255,255,255,.16); --layer-stroke:rgba(0,0,0,.0578);
+  --flyout:rgba(252,252,252,.72); --acrylic-edge:rgba(0,0,0,.09);
+  --stroke:rgba(0,0,0,.0578); --stroke-2:rgba(0,0,0,.1); --divider:rgba(0,0,0,.0803);
+  --ctrl:rgba(255,255,255,.7); --ctrl-hover:rgba(249,249,249,.5); --ctrl-press:rgba(249,249,249,.3); --ctrl-focus:#FFFFFF;
+  --ctrl-stroke:rgba(0,0,0,.0578); --ctrl-stroke-b:rgba(0,0,0,.1622); --field-b:rgba(0,0,0,.4458);
+  --subtle-hover:rgba(0,0,0,.0373); --subtle-press:rgba(0,0,0,.0241); --sel:rgba(0,0,0,.06);
+  --ink:rgba(0,0,0,.896); --muted:rgba(0,0,0,.606); --faint:rgba(0,0,0,.446);
+  --accent:var(--accent-l); --on-accent:#FFFFFF; --accent-text:var(--accent-l);
+  --ok:#0F7B0F; --ok-soft:#DFF6DD; --warn:#9D5D00; --warn-soft:#FFF4CE; --no:#C42B1C; --no-soft:#FDE7E9;
+  --shadow-flyout:0 8px 16px rgba(0,0,0,.14); --shadow-dialog:0 32px 64px rgba(0,0,0,.19), 0 2px 21px rgba(0,0,0,.15);
+  --smoke:rgba(0,0,0,.3);
+  --glass-base:#ECEEF4; --glass-tint:rgba(250,250,252,.62);
+  --ai-grad:linear-gradient(90deg,#2A6CF0 0%,#5B5CF2 30%,#9C5CEB 55%,#E062C8 78%,#FF9F7A 100%);
+  --chev:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%23000' stroke-opacity='.6' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --tb-h:0px; --tb-r:0px; --tb-inset:0px;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#202020; --bg-foot:#202020; --layer:#2C2C2C;
+    --card:rgba(255,255,255,.0512);
+    --layer-fill:rgba(58,58,58,.3); --layer-stroke:rgba(0,0,0,.18);
+    --flyout:rgba(40,40,44,.66); --acrylic-edge:rgba(255,255,255,.09);
+    --stroke:rgba(0,0,0,.1); --stroke-2:rgba(255,255,255,.0837); --divider:rgba(255,255,255,.0837);
+    --ctrl:rgba(255,255,255,.0605); --ctrl-hover:rgba(255,255,255,.0837); --ctrl-press:rgba(255,255,255,.0326); --ctrl-focus:rgba(30,30,30,.7);
+    --ctrl-stroke:rgba(255,255,255,.0698); --ctrl-stroke-b:rgba(255,255,255,.0465); --field-b:rgba(255,255,255,.5442);
+    --subtle-hover:rgba(255,255,255,.0605); --subtle-press:rgba(255,255,255,.0419); --sel:rgba(255,255,255,.0837);
+    --ink:#FFFFFF; --muted:rgba(255,255,255,.786); --faint:rgba(255,255,255,.544);
+    --accent:var(--accent-d); --on-accent:#000000; --accent-text:var(--accent-d);
+    --ok:#6CCB5F; --ok-soft:#1E3A1E; --warn:#FCE100; --warn-soft:#433519; --no:#FF99A4; --no-soft:#442726;
+    --shadow-flyout:0 8px 16px rgba(0,0,0,.26); --shadow-dialog:0 32px 64px rgba(0,0,0,.37), 0 2px 21px rgba(0,0,0,.37);
+    --glass-base:#1E202A; --glass-tint:rgba(38,38,44,.58);
+    --chev:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%23fff' stroke-opacity='.78' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    color-scheme:dark;
+  }
+}
+/* Im Programmfenster (transparent wegen Mica) wirkt backdrop-filter NICHT -> Flyouts deckender, Menues mit Glas-Kopie */
+html.native{--flyout:rgba(249,249,250,.93)}
+@media (prefers-color-scheme: dark){ html.native{--flyout:rgba(44,44,48,.93)} }
+
+/* ---------- Grundlagen ---------- */
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:14px/20px var(--font-ui);-webkit-font-smoothing:antialiased;overflow:hidden}
+html.native body{background:transparent}
+a{color:var(--accent-text);text-decoration:none}
+a:hover{text-decoration:underline}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
+.ico{font-family:var(--icons);font-style:normal;font-weight:400;line-height:1;font-size:16px;speak:never;flex:none}
+::-webkit-scrollbar{width:12px;height:12px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:var(--faint);border:5px solid transparent;background-clip:content-box;border-radius:6px}
+::-webkit-scrollbar-thumb:hover{border-width:3px}
+::-webkit-scrollbar-corner{background:transparent}
+.t-sub{color:var(--muted);font-size:12px;line-height:16px}
+.spacer{flex:1}
+
+/* ---------- Titelleiste (nur im Programm; Windows zeichnet die Fensterknoepfe rechts) ---------- */
+.titlebar{display:none}
+html.frame .titlebar{display:flex;position:fixed;top:var(--tb-inset);left:0;right:0;height:var(--tb-h);align-items:center;padding:0 var(--tb-r) 0 0;app-region:drag;-webkit-app-region:drag;user-select:none;z-index:70;font-size:12px;line-height:16px}
+.titlebar .tb-back{app-region:no-drag;-webkit-app-region:no-drag;width:40px;height:36px;margin:0 2px 0 6px;border:0;border-radius:var(--radius);background:transparent;color:var(--ink);display:flex;align-items:center;justify-content:center;font-size:10px;cursor:default}
+.titlebar .tb-back:hover{background:var(--subtle-hover)}
+.titlebar .tb-back:active{background:var(--subtle-press)}
+.titlebar .tb-back:disabled{color:var(--faint);background:transparent}
+.titlebar img{width:16px;height:16px;margin:0 14px 0 10px}
+.titlebar .tb-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html.inactive .titlebar{color:var(--faint)}
+html.inactive .titlebar img{opacity:.55}
+html.frame body{padding-top:calc(var(--tb-h) + var(--tb-inset))}
+html.frame .app{height:calc(100vh - var(--tb-h) - var(--tb-inset))}
+html.frame .cd-smoke{top:calc(var(--tb-h) + var(--tb-inset))}
+.ctx,.cd-smoke,.toast,.sug{app-region:no-drag;-webkit-app-region:no-drag}
+
+/* ---------- Grundaufbau: Navigation links (Mica), Inhalt rechts auf eigener Ebene ---------- */
+.app{display:flex;height:100vh}
+.nav{position:relative;z-index:20;width:296px;flex:none;display:flex;flex-direction:column;padding:4px 4px 8px 8px;user-select:none}
+html.frame .nav{padding-top:2px}
+@media (max-width:1150px){ .nav{width:248px} }
+.nav-list{flex:1;overflow:auto;display:flex;flex-direction:column;gap:2px;padding:0 4px}
+.nav-item{position:relative;display:flex;align-items:center;gap:14px;width:100%;min-height:36px;padding:0 12px 0 14px;border:0;background:none;border-radius:var(--radius);cursor:default;text-align:left;color:var(--ink);font-size:14px}
+.nav-item:hover{background:var(--subtle-hover)}
+.nav-item:active{background:var(--subtle-press)}
+.nav-item[aria-selected="true"]{background:var(--subtle-hover)}
+.nav-item[aria-selected="true"]::before{content:"";position:absolute;left:0;top:50%;width:3px;height:16px;margin-top:-8px;border-radius:2px;background:var(--accent)}
+.nav-item .ico{color:var(--ink)}                     /* Symbole in Textfarbe, nicht Akzent */
+.nav-item .lbl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nav-item .n{color:var(--faint);font-size:12px;font-variant-numeric:tabular-nums}
+.nav-sep{height:1px;background:var(--divider);margin:6px 12px;flex:none}
+.nav-foot{padding:4px 4px 0;display:flex;flex-direction:column;gap:2px}
+.nav-note{padding:6px 14px 0;font-size:12px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.content{flex:1;min-width:0;overflow:auto;padding:0 40px 40px;background:var(--layer-fill);border:1px solid var(--layer-stroke);border-right:0;border-bottom:0;border-top-left-radius:var(--radius-l)}
+
+/* ---------- Seitenkopf mit Unterkategorien (Pivot) ---------- */
+.page-head{display:flex;align-items:center;gap:8px 28px;padding:28px 0 18px;user-select:none;flex-wrap:wrap}
+html.frame .page-head{padding-top:14px}
+.page-head h1{font:600 40px/52px var(--font-head);margin:0 4px 0 0}
+.pivot{display:flex;gap:4px 22px;flex-wrap:wrap;padding-top:6px}
+.pivot button{position:relative;appearance:none;border:0;background:none;color:var(--muted);font:400 18px/26px var(--font-ui);padding:4px 2px 10px;cursor:default;white-space:nowrap}
+.pivot button:hover,.pivot button[aria-selected="true"]{color:var(--ink)}
+.pivot button[aria-selected="true"]::after{content:"";position:absolute;left:50%;bottom:2px;width:16px;height:3px;margin-left:-8px;border-radius:2px;background:var(--accent)}
+.head-end{margin-left:auto;position:relative;display:flex;gap:8px}
+.tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 12px;user-select:none}
+/* Auswahlmenue-Knopf "Sortieren nach: Titel A-Z" (oeffnet ein Kontextmenue) */
+.dd{appearance:none;border:0;background:none;color:var(--ink);font-size:14px;line-height:20px;padding:6px 10px;border-radius:var(--radius);display:inline-flex;align-items:center;gap:6px;cursor:default;white-space:nowrap}
+.dd:hover{background:var(--subtle-hover)}
+.dd:active{background:var(--subtle-press)}
+.dd .v{color:var(--accent-text)}
+.dd .ico{font-size:12px;margin-left:4px}
+
+/* ---------- Knoepfe & Eingabefelder ---------- */
+.btn{appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:32px;padding:5px 12px 6px;border-radius:var(--radius);border:1px solid var(--ctrl-stroke);border-bottom-color:var(--ctrl-stroke-b);background:var(--ctrl);color:var(--ink);font-size:14px;line-height:20px;cursor:default;white-space:nowrap;text-decoration:none!important;user-select:none}
+.btn:hover{background:var(--ctrl-hover)}
+.btn:active{background:var(--ctrl-press);color:var(--muted)}
+.btn:disabled{color:var(--faint);background:var(--ctrl-press)}
+.btn.primary{background:var(--accent);border-color:rgba(255,255,255,.08);border-bottom-color:rgba(0,0,0,.4);color:var(--on-accent)}
+.btn.primary:hover{background:color-mix(in srgb, var(--accent) 90%, var(--bg))}
+.btn.primary:active{background:color-mix(in srgb, var(--accent) 80%, var(--bg));color:var(--on-accent)}
+.btn.danger{color:var(--no)}
+.btn.small{min-height:24px;padding:2px 8px;font-size:12px;line-height:18px}
+.btn.subtle{background:transparent;border-color:transparent}
+.btn.subtle:hover{background:var(--subtle-hover)}
+.btn .ico{font-size:14px}
+.btn.icon-btn{width:32px;padding:0}
+.fld,.field input,.field select,.field textarea{appearance:none;width:100%;background:var(--ctrl);border:1px solid var(--ctrl-stroke);border-bottom-color:var(--field-b);border-radius:var(--radius);padding:5px 11px 6px;min-height:32px;outline:none;color:var(--ink);font-size:14px;line-height:20px}
+.fld:hover,.field input:hover,.field select:hover,.field textarea:hover{background-color:var(--ctrl-hover)}
+.fld:focus,.field input:focus,.field select:focus,.field textarea:focus{background-color:var(--ctrl-focus);border-bottom-color:var(--accent);box-shadow:inset 0 -1px 0 var(--accent)}
+input::placeholder,textarea::placeholder{color:var(--faint)}
+select.fld,.field select{background:var(--chev) no-repeat right 10px center / 12px 12px, var(--ctrl);padding-right:32px;cursor:default}
+select option{background:var(--layer);color:var(--ink)}
+.field label{display:block;font-size:12px;line-height:16px;color:var(--muted);margin-bottom:6px}
+.field textarea{min-height:72px;resize:vertical}
+.fgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.fgrid .w2{grid-column:span 2}.fgrid .w3{grid-column:1/-1}
+@media (max-width:560px){.fgrid{grid-template-columns:1fr 1fr}.fgrid .w3,.fgrid .w2{grid-column:1/-1}}
+/* Umschalter (ToggleSwitch) */
+.tgl{display:inline-flex;align-items:center;gap:12px;appearance:none;border:0;background:none;color:var(--ink);font-size:14px;cursor:default;padding:4px 0}
+.tgl .track{position:relative;width:40px;height:20px;border-radius:10px;border:1px solid var(--muted);background:var(--ctrl)}
+.tgl .track::after{content:"";position:absolute;left:4px;top:4px;width:10px;height:10px;border-radius:50%;background:var(--muted);transition:left .15s,width .15s}
+.tgl:hover .track::after{width:12px;height:12px;top:3px;left:3px}
+.tgl[aria-checked="true"] .track{background:var(--accent);border-color:var(--accent)}
+.tgl[aria-checked="true"] .track::after{left:24px;background:var(--on-accent)}
+.tgl[aria-checked="true"]:hover .track::after{left:23px}
+
+/* ---------- Suchfeld wie die neue Windows-Suche (Lupe mit Sternen, Verlauf beim Bearbeiten) ---------- */
+.search{position:relative;margin:4px 4px 12px}
+html:not(.frame) .search{margin-top:16px}
+.sbox{position:relative;border-radius:19px;overflow:hidden}
+.sbox input{display:block;width:100%;height:38px;padding:0 38px 0 40px;border-radius:19px;border:1px solid var(--ctrl-stroke);background:var(--ctrl);outline:none;color:var(--ink)}
+.sbox input:hover{background:var(--ctrl-hover)}
+.sbox input:focus{background:var(--ctrl-focus)}
+.sbox input::placeholder{color:var(--ink);opacity:.9}            /* Ruhezustand: helle Schrift */
+.sbox input:focus::placeholder{color:var(--faint);opacity:1}     /* bearbeiten: gedaempft */
+input[type="search"]::-webkit-search-cancel-button{display:none}
+.sbox::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--ai-grad);opacity:0;transition:opacity .12s;pointer-events:none;z-index:2}
+.sbox:focus-within::after{opacity:1}
+.sico{position:absolute;z-index:2;left:12px;top:50%;width:19px;height:19px;margin-top:-9.5px;overflow:visible;color:var(--ink);pointer-events:none}
+.sico .st{fill:none;stroke:currentColor;stroke-width:2.1;stroke-linecap:round}
+.sico .sp{fill:currentColor}
+.sbox:focus-within .sico .st{stroke:url(#aiGradIco)}
+.sbox:focus-within .sico .sp{fill:url(#aiGradIco)}
+.sbox .sx{position:absolute;z-index:2;right:6px;top:7px;width:28px;height:24px;border:0;border-radius:var(--radius);background:none;color:var(--muted);font-family:var(--icons);font-size:10px;cursor:default;display:flex;align-items:center;justify-content:center}
+.sbox .sx[hidden]{display:none}
+.sbox .sx:hover{background:var(--subtle-hover);color:var(--ink)}
+.ghost{position:absolute;z-index:1;left:41px;right:38px;top:0;bottom:0;display:flex;align-items:center;white-space:pre;overflow:hidden;color:var(--faint);pointer-events:none}
+.ghost .gt{visibility:hidden}
+/* Vorschlaege unter dem Suchfeld */
+.sug{position:absolute;left:0;top:calc(100% + 4px);width:max(100%,380px);max-height:min(560px,calc(100vh - 140px));overflow:auto;padding:4px 0;background:var(--flyout);border:1px solid var(--acrylic-edge);border-radius:var(--radius-l);box-shadow:var(--shadow-flyout);z-index:70;animation:ctxIn .15s cubic-bezier(.1,.9,.2,1);user-select:none}
+.sug[hidden]{display:none}
+.sug-in{position:relative}
+.sug-i{position:relative;display:flex;align-items:center;gap:12px;width:calc(100% - 8px);margin:2px 4px;min-height:48px;padding:4px 12px;border:0;background:none;border-radius:var(--radius);text-align:left;color:var(--ink);cursor:default;font-size:14px}
+.sug-i:hover,.sug-i.hot{background:var(--subtle-hover)}
+.sug-i.hot::before{content:"";position:absolute;left:0;top:50%;width:3px;height:16px;margin-top:-8px;border-radius:2px;background:var(--accent)}
+.sug-cv{flex:none;width:30px;height:30px;border-radius:3px;overflow:hidden;display:flex;align-items:center;justify-content:center;color:var(--ink);font-family:var(--icons);font-size:18px}
+.sug-cv img{width:100%;height:100%;object-fit:cover}
+.sug-tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.sug-t,.sug-s{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sug-t b{font-weight:600}
+.sug-s{font-size:12px;color:var(--muted)}
+.sug-go{flex:none;font-family:var(--icons);font-size:12px;color:var(--muted)}
+.sug-foot{padding:8px 16px 6px;font-size:12px;color:var(--faint)}
+.sug-none{padding:14px 16px;color:var(--muted)}
+
+/* ---------- Karten ---------- */
+.card{background:var(--card);border:1px solid var(--stroke);border-radius:var(--radius-l)}
+.card.pad{padding:20px 24px}
+/* Abschnitt wie "Empfohlene Einstellungen": Titel + Untertitel IN der Karte, Zeilen durch Linien getrennt */
+.scard{overflow:hidden;margin-top:36px}
+.scard .shead{padding:22px 24px 20px}
+.scard .shead h2{font:600 20px/28px var(--font-head);margin:0}
+.scard .shead p{margin:4px 0 0;color:var(--muted);font-size:14px;line-height:20px}
+.scard .sbody{border-top:1px solid var(--divider);padding:20px 24px 24px}
+.scard .sbody.flush{padding:0}
+.scard .row{display:flex;align-items:center;gap:16px;min-height:64px;padding:10px 24px;box-shadow:inset 0 1px 0 var(--divider)}
+.scard .row:first-child{box-shadow:none}
+.scard .row .lbl{width:150px;flex:none;color:var(--muted)}
+.scard a.row,.scard button.row{width:100%;border:0;background:none;color:var(--ink);text-align:left;cursor:default;text-decoration:none}
+.scard a.row:hover,.scard button.row:hover{background:var(--subtle-hover)}
+.row .chev{margin-left:auto;font-family:var(--icons);font-size:12px;color:var(--ink)}
+/* Einstellungszeilen (einzelne Karten untereinander, wie Windows-Einstellungen) */
+.set-sect{font:600 14px/20px var(--font-ui);margin:28px 0 8px}
+.set-sect:first-child{margin-top:4px}
+.srow{display:flex;align-items:center;gap:16px;min-height:68px;padding:12px 20px;background:var(--card);border:1px solid var(--stroke);border-radius:var(--radius-l);margin-bottom:4px;flex-wrap:wrap}
+.srow>.ico{font-size:20px;width:24px;text-align:center}
+.srow .txt{flex:1;min-width:220px}
+.srow .txt b{display:block;font-weight:400}
+.srow .txt span{display:block;font-size:12px;line-height:16px;color:var(--muted)}
+.srow .ctl{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+
+/* ---------- Liste (Medienwiedergabe-Stil: Zeilen abwechselnd hinterlegt, Buchstaben-Ueberschriften) ---------- */
+.grid{width:100%;border-collapse:separate;border-spacing:0}
+.grid th{text-align:left;font-weight:400;font-size:12px;color:var(--muted);padding:4px 12px 8px;white-space:nowrap;user-select:none}
+.grid td{padding:8px 12px;vertical-align:middle;border-top:1px solid transparent;border-bottom:1px solid transparent}
+.grid td:first-child{border-left:1px solid transparent;border-radius:var(--radius-l) 0 0 var(--radius-l)}
+.grid td:last-child{border-right:1px solid transparent;border-radius:0 var(--radius-l) var(--radius-l) 0}
+.grid tbody tr{cursor:default;user-select:none}
+.grid tbody tr.alt td{background:var(--card);border-color:var(--stroke)}
+.grid tbody tr[tabindex]:hover td{background:var(--subtle-hover)}
+.grid tbody tr[tabindex]:active td{background:var(--subtle-press)}
+.grid tbody tr.sel td{background:var(--sel)}
+.grid tbody tr.sel td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
+.grid tbody tr:focus-visible{outline:2px solid var(--ink);outline-offset:-2px;border-radius:var(--radius-l)}
+.grid tr.grp td{padding:20px 12px 8px;font:400 20px/28px var(--font-head);color:var(--accent-text);background:none!important;border-color:transparent!important}
+.grid tbody tr.grp:first-child td{padding-top:4px}
+.grp-btn{appearance:none;border:0;background:none;color:inherit;font:inherit;padding:0 10px;margin-left:-10px;border-radius:var(--radius);cursor:default;min-width:36px;text-align:left}
+.grp-btn:hover{background:var(--subtle-hover)}
+.t-main{font-weight:600}
+.chip{display:inline-block;padding:0 8px;border-radius:var(--radius);font-size:12px;font-weight:600;white-space:nowrap;line-height:22px;background:var(--subtle-hover)}
+.chip.ok{background:var(--ok-soft);color:var(--ok)}
+.chip.warn{background:var(--warn-soft);color:var(--warn)}
+.empty{padding:48px 16px;text-align:center;color:var(--muted)}
+/* Buchstaben-Uebersicht: deckt die Liste ab, Liste wird solange ausgeblendet */
+html.jumping .jump-hide{visibility:hidden}
+.jump{position:fixed;z-index:65;display:flex;align-items:center;justify-content:center;animation:jumpIn .22s cubic-bezier(.1,.9,.2,1)}
+@keyframes jumpIn{from{opacity:0;transform:scale(1.04)}}
+.jump-grid{display:grid;grid-template-columns:repeat(8,76px);gap:8px}
+.jump-grid button{height:68px;border:0;background:none;border-radius:var(--radius-l);font:600 26px var(--font-head);color:var(--ink);cursor:default}
+.jump-grid button:hover:not(:disabled){background:var(--subtle-hover)}
+.jump-grid button.cur{color:var(--accent-text)}
+.jump-grid button:disabled{color:var(--faint);opacity:.55}
+
+/* ---------- Detailseite (Medienwiedergabe-Albumseite) ---------- */
+.page{animation:pageIn .3s cubic-bezier(.1,.9,.2,1)}
+@keyframes pageIn{from{opacity:0;transform:translateY(16px)}}
+.hero{display:flex;gap:32px;padding:28px;align-items:flex-start;flex-wrap:wrap;margin-top:24px}
+.hero-cover{width:210px;height:290px;flex:none;border-radius:var(--radius-l);object-fit:cover;background:var(--subtle-hover);border:1px solid var(--stroke-2);box-shadow:0 8px 24px rgba(0,0,0,.28)}
+.hero-info{flex:1;min-width:320px}
+.hero-title{font:600 40px/52px var(--font-head);margin:0 0 6px}
+.hero-sub{font:400 20px/28px var(--font-head);margin:0 0 10px}
+.hero-meta{color:var(--muted);font-size:16px;line-height:24px;margin:0 0 14px}
+.hero-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.hero-actions .btn{min-height:40px;padding:8px 18px;gap:10px}
+
+/* ---------- Meldung unten (Toast) ---------- */
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);display:flex;align-items:center;gap:12px;background:var(--flyout);color:var(--ink);border:1px solid var(--acrylic-edge);border-radius:var(--radius-l);padding:10px 12px 10px 16px;z-index:80;max-width:min(620px,90vw);box-shadow:var(--shadow-flyout);animation:toastIn .25s cubic-bezier(.1,.9,.2,1)}
+.toast>.ico{color:var(--accent-text)}
+.toast.err>.ico{color:var(--no)}
+.toast .msg{flex:1}
+@keyframes toastIn{from{opacity:0;transform:translate(-50%,12px)}}
+
+/* ---------- Kontextmenue mit Milchglas ---------- */
+.ctx{position:fixed;z-index:90;min-width:240px;max-width:380px;padding:4px 0;background:var(--flyout);border:1px solid var(--acrylic-edge);border-radius:var(--radius-l);box-shadow:var(--shadow-flyout);animation:ctxIn .15s cubic-bezier(.1,.9,.2,1);user-select:none}
+@keyframes ctxIn{from{opacity:0;transform:translateY(-6px)}}
+/* Glas: weichgezeichnete Kopie des Fensters im Menue (backdrop-filter geht im transparenten Fenster nicht) */
+.ctx.glassy,.sug.glassy{isolation:isolate;overflow:hidden;background:var(--glass-base)}
+.ctx .glass,.sug .glass{position:absolute;z-index:-2;pointer-events:none;filter:blur(24px) saturate(1.7)}
+html.frame .ctx .glass,html.frame .sug .glass{padding-top:calc(var(--tb-h) + var(--tb-inset))}
+.ctx .glass .app,.sug .glass .app{height:calc(100vh - var(--tb-h) - var(--tb-inset))}
+.ctx .glass-tint,.sug .glass-tint{position:absolute;inset:0;z-index:-1;background:var(--glass-tint);pointer-events:none}
+/* Menuepunkte NUR ueber .mi ansprechen - ".ctx button" wuerde auch die Knoepfe in der Glas-Kopie umstylen! */
+.ctx .mi{position:relative;display:flex;align-items:center;gap:12px;width:calc(100% - 8px);margin:2px 4px;min-height:32px;padding:0 12px;border:0;background:none;border-radius:var(--radius);text-align:left;color:var(--ink);cursor:default;font-size:14px}
+.ctx .mi:hover,.ctx .mi.hot{background:var(--subtle-hover)}
+.ctx .mi:active{background:var(--subtle-press)}
+.ctx .mi:disabled{color:var(--faint);background:none}
+.ctx .mi .ico{width:16px;text-align:center}
+.ctx .mi .lbl{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ctx .mi .k{color:var(--faint);font-size:12px;padding-left:24px}
+.ctx .mi.danger,.ctx .mi.danger .ico{color:var(--no)}
+.ctx .mi.sub::after{content:"\E76C";font-family:var(--icons);font-size:10px;color:var(--muted)}
+.ctx .mi.selected{background:var(--subtle-hover)}
+.ctx .mi.selected::before{content:"";position:absolute;left:0;top:50%;width:3px;height:16px;margin-top:-8px;border-radius:2px;background:var(--accent)}
+.ctx.noicons .mi .ico{display:none}
+.ctx.noicons .mi{min-height:38px;padding:0 16px}
+.ctx hr{border:0;border-top:1px solid var(--divider);margin:4px 0}
+.ctx .hdr{padding:6px 16px 4px;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Schnellaktionen oben im Menue (wie im Explorer: Ausschneiden/Kopieren/Umbenennen/Loeschen) */
+.ctx .ctx-bar{display:flex;gap:2px;padding:2px 4px 0}
+.ctx .ctx-bar .mi{flex:1 1 0;flex-direction:column;justify-content:center;gap:6px;min-height:58px;width:auto;margin:2px 0;padding:6px 8px;font-size:12px;text-align:center}
+.ctx .ctx-bar .mi .ico{width:auto;font-size:18px}
+.ctx .ctx-bar .mi .lbl{flex:none}
+
+/* ---------- Dialog (ContentDialog) ---------- */
+.cd-smoke{position:fixed;inset:0;background:var(--smoke);z-index:100;display:flex;align-items:center;justify-content:center;animation:fade .15s}
+@keyframes fade{from{opacity:0}}
+.cd{width:min(460px,92vw);background:var(--layer);border:1px solid var(--stroke-2);border-radius:var(--radius-l);box-shadow:var(--shadow-dialog);overflow:hidden;animation:cdIn .25s cubic-bezier(.1,.9,.2,1)}
+@keyframes cdIn{from{opacity:0;transform:scale(1.05)}}
+.cd-body{padding:24px}
+.cd-body h3{font:600 20px/28px var(--font-head);margin:0 0 12px}
+.cd-body p{margin:0;white-space:pre-line}
+.cd-body input{width:100%;margin-top:12px}
+.cd-foot{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px;padding:24px;background:var(--bg-foot);border-top:1px solid var(--divider)}
+
+@media (prefers-reduced-motion:reduce){ *{animation:none!important;transition:none!important} }

@@ -6,6 +6,7 @@
 #include "settings.h"
 
 GeState g_ge;
+uint32_t g_ge_call;     // target of the GE_CALL being executed, 0 outside (debugging)
 uint64_t g_ge_time_us;  // host time spent executing display lists (performance stats)
 
 typedef struct {
@@ -56,9 +57,11 @@ static void run_list(int id) {
         case GE_CALL:
             if (l->sp < 32) { l->stack[l->sp++] = l->pc; l->stack[l->sp++] = g_ge.offset; }
             l->pc = target_addr(data) & ~3u;
+            g_ge_call = l->pc;
             break;
         case GE_RET:
             if (l->sp >= 2) { g_ge.offset = l->stack[--l->sp]; l->pc = l->stack[--l->sp]; }
+            g_ge_call = 0;
             break;
         case GE_SIGNAL: {
             uint32_t next = RD32(l->pc);

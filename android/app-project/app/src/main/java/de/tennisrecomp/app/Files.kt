@@ -57,4 +57,22 @@ object Files {
         return if (h.desiredMaxLuminance > 100f) h.desiredMaxLuminance else 600f
     }
     fun image(c: Context) = File(root(c), "data/image.bin")
+    /** Jun from the user's PS2 disc, if the setup put her into the app: unpacked once after every installation. The
+     *  chosen costume (costume.txt) stays, and so does she when a later app comes without her. */
+    fun unpackPs2(c: Context) {
+        val dir = File(root(c), "ps2")
+        val mark = File(dir, "unpacked.txt")
+        try {
+            val stamp = c.packageManager.getPackageInfo(c.packageName, 0).lastUpdateTime.toString()
+            if (mark.exists() && mark.readText() == stamp) return
+            val names = listOf("", "voice/").flatMap { s -> (c.assets.list("ps2/$s".trimEnd('/')) ?: emptyArray()).filter { '.' in it }.map { s + it } }
+            if (names.isEmpty()) return
+            for (n in names) {
+                val f = File(dir, n)
+                f.parentFile?.mkdirs()
+                c.assets.open("ps2/$n").use { i -> f.outputStream().use { i.copyTo(it) } }
+            }
+            mark.writeText(stamp)
+        } catch (e: Exception) { android.util.Log.e("tennis", "ps2: $e") }
+    }
 }

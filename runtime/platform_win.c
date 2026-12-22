@@ -44,23 +44,26 @@ static void overlay_text(wchar_t *s, int n) {
     else if (notice) swprintf(s, n, L"%ls", g_notice);
 }
 
-static const uint32_t g_btn_mask[PB_COUNT] = { 0x10, 0x40, 0x80, 0x20, 0x4000, 0x2000, 0x8000, 0x1000, 0x100, 0x200, 0x8, 0x1 };
+// L2 / R2 are not PSP buttons (mask 0): they switch the character select between PSP and PS2 roster
+static const uint32_t g_btn_mask[PB_COUNT] = { 0x10, 0x40, 0x80, 0x20, 0x4000, 0x2000, 0x8000, 0x1000, 0x100, 0x200, 0x8, 0x1, 0, 0 };
 static const wchar_t *g_btn_name[2][PB_COUNT] = {
-    { L"Hoch", L"Runter", L"Links", L"Rechts", L"Kreuz ✕", L"Kreis ○", L"Quadrat □", L"Dreieck △", L"L", L"R", L"Start", L"Select" },
-    { L"Up", L"Down", L"Left", L"Right", L"Cross ✕", L"Circle ○", L"Square □", L"Triangle △", L"L", L"R", L"Start", L"Select" } };
+    { L"Hoch", L"Runter", L"Links", L"Rechts", L"Kreuz ✕", L"Kreis ○", L"Quadrat □", L"Dreieck △", L"L", L"R", L"Start", L"Select",
+      L"L2 (Charakterliste zurück)", L"R2 (Charakterliste vor)" },
+    { L"Up", L"Down", L"Left", L"Right", L"Cross ✕", L"Circle ○", L"Square □", L"Triangle △", L"L", L"R", L"Start", L"Select",
+      L"L2 (previous roster)", L"R2 (next roster)" } };
 static const int g_key_default[2][PB_COUNT][2] = { {
     { VK_UP, 'W' }, { VK_DOWN, 'S' }, { VK_LEFT, 'A' }, { VK_RIGHT, 'D' }, { 'K', VK_SPACE }, { 'L', 0 },
-    { 'J', 0 }, { 'I', 0 }, { 'Q', 0 }, { 'E', 0 }, { VK_RETURN, 0 }, { VK_BACK, VK_SHIFT },
+    { 'J', 0 }, { 'I', 0 }, { 'Q', 0 }, { 'E', 0 }, { VK_RETURN, 0 }, { VK_BACK, VK_SHIFT }, { VK_PRIOR, 0 }, { VK_NEXT, 0 },
 }, {  // player 2: the number pad
     { VK_NUMPAD8, 0 }, { VK_NUMPAD5, 0 }, { VK_NUMPAD4, 0 }, { VK_NUMPAD6, 0 }, { VK_NUMPAD0, 0 }, { VK_DECIMAL, 0 },
-    { VK_NUMPAD1, 0 }, { VK_NUMPAD3, 0 }, { VK_NUMPAD7, 0 }, { VK_NUMPAD9, 0 }, { VK_ADD, 0 }, { VK_SUBTRACT, 0 },
+    { VK_NUMPAD1, 0 }, { VK_NUMPAD3, 0 }, { VK_NUMPAD7, 0 }, { VK_NUMPAD9, 0 }, { VK_ADD, 0 }, { VK_SUBTRACT, 0 }, { 0, 0 }, { 0, 0 },
 } };
-static uint32_t pad_default(int b) { return g_btn_mask[b] | (b == PB_L ? PR_L2 : b == PB_R ? PR_R2 : 0); }
+static uint32_t pad_default(int b) { return b == PB_L2 ? PR_L2 : b == PB_R2 ? PR_R2 : g_btn_mask[b]; }
 static void controls_default(int p) {
     memcpy(g_cfg.keys[p], g_key_default[p], sizeof(g_cfg.keys[p]));
     for (int b = 0; b < PB_COUNT; b++) g_cfg.pad[p][b] = pad_default(b);
 }
-static const char *g_btn_ini[PB_COUNT] = { "up", "down", "left", "right", "cross", "circle", "square", "triangle", "l", "r", "start", "select" };
+static const char *g_btn_ini[PB_COUNT] = { "up", "down", "left", "right", "cross", "circle", "square", "triangle", "l", "r", "start", "select", "l2", "r2" };
 
 // ---------------------------------------------------------------- settings
 
@@ -84,6 +87,13 @@ int settings_game_language(void) {
     }
     if (g_game_lang_started < 0) g_game_lang_started = g_cfg.game_lang;
     return l;
+}
+int settings_text_language(void) {  // the language the game runs in, also after another one was chosen for the next start
+    int keep = g_cfg.game_lang;
+    if (g_game_lang_started >= 0) g_cfg.game_lang = g_game_lang_started;
+    int l = settings_game_language();
+    g_cfg.game_lang = keep;
+    return l - 1;
 }
 
 static int clampv(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -153,6 +163,12 @@ void settings_load(void) {
             }
             if (GetPrivateProfileStringA(p ? "pad2" : "pad1", g_btn_ini[b], "", v, sizeof(v), g_ini) > 0)
                 g_cfg.pad[p][b] = (uint32_t)strtoul(v, NULL, 16);
+        }
+        // older settings: L2 / R2 were the PSP's L / R as well; now they have rows of their own
+        char v[32];
+        if (!GetPrivateProfileStringA(p ? "pad2" : "pad1", "l2", "", v, sizeof(v), g_ini)) {
+            g_cfg.pad[p][PB_L] &= ~(uint32_t)PR_L2;
+            g_cfg.pad[p][PB_R] &= ~(uint32_t)PR_R2;
         }
     }
 }
@@ -314,6 +330,12 @@ static uint32_t player_buttons(int p) {
     if (player_pad(p, &ps))
         for (int i = 0; i < PB_COUNT; i++) if (ps.raw & g_cfg.pad[p][i]) b |= g_btn_mask[i];
     return b;
+}
+// one row of the controls (also the ones without a PSP button) held by player p
+static int player_held(int p, int b) {
+    PadState ps;
+    if (player_keyboard(p) && (key(g_cfg.keys[p][b][0]) || key(g_cfg.keys[p][b][1]))) return 1;
+    return player_pad(p, &ps) && g_cfg.pad[p][b] && (ps.raw & g_cfg.pad[p][b]);
 }
 static void player_analog(int p, uint8_t *x, uint8_t *y) {
     PadState ps;
@@ -615,6 +637,11 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (w == VK_F11) { set_fullscreen(!g_fullscreen); return 0; }
         if (g_menu_open) { menu_key((int)w); return 0; }
         if ((w == VK_ESCAPE || w == VK_F1) ) { menu_open(); return 0; }
+        if (w == VK_F9) {  // debugging (--trace-motion): log the primitives of the next frames
+            extern int g_trace_motion, g_ge_dump;
+            if (g_trace_motion && g_ge_dump <= 0) { g_ge_dump = 2500; log_msg("GE dump starts (F9)"); }
+            return 0;
+        }
         break;
     case WM_MOUSEMOVE: if (g_menu_open) menu_mouse_move(GET_X_LPARAM(l), GET_Y_LPARAM(l)); break;
     case WM_LBUTTONDOWN: if (g_menu_open) { menu_mouse_click(GET_X_LPARAM(l), GET_Y_LPARAM(l)); return 0; } break;
@@ -929,7 +956,7 @@ static uint32_t parse_buttons(const char *s) {
     static const struct { const char *n; uint32_t b; } map[] = {
         { "UP", 0x10 }, { "DOWN", 0x40 }, { "LEFT", 0x80 }, { "RIGHT", 0x20 }, { "CROSS", 0x4000 },
         { "CIRCLE", 0x2000 }, { "SQUARE", 0x8000 }, { "TRIANGLE", 0x1000 }, { "L", 0x100 }, { "R", 0x200 },
-        { "START", 0x8 }, { "SELECT", 0x1 },
+        { "START", 0x8 }, { "SELECT", 0x1 }, { "L2", 0x10000 }, { "R2", 0x20000 },
     };
     uint32_t b = 0;
     char tmp[128];
@@ -1043,7 +1070,11 @@ static uint32_t buttons_p1(void) {
         if (user) return b;  // keys that closed the menu must not reach the game
         g_input_block = 0;
     }
-    return b | user;
+    // character select: L2 / R2 (keyboard Page Up / Page Down) switch between PSP and PS2 roster (ps2char.c)
+    uint32_t ps2sel_buttons(uint32_t b, int l2, int r2);
+    int l2 = (b & 0x10000) != 0, r2 = (b & 0x20000) != 0;  // from an input script
+    b &= 0xFFFF;
+    return ps2sel_buttons(b | user, l2 || player_held(0, PB_L2), r2 || player_held(0, PB_R2));
 }
 
 void platform_analog(uint8_t *x, uint8_t *y) {

@@ -507,7 +507,7 @@ void kernel_run(void) {
         if (g_debug && now - last_dump > 5000000) { dump_threads(); last_dump = now; }
         extern uint64_t g_ge_dump_at_us;
         extern int g_ge_dump;
-        if (g_ge_dump_at_us && now > g_ge_dump_at_us) { g_ge_dump_at_us = 0; g_ge_dump = 400; log_msg("GE dump starts"); }
+        if (g_ge_dump_at_us && now > g_ge_dump_at_us) { g_ge_dump_at_us = 0; g_ge_dump = 2500; log_msg("GE dump starts"); }
         extern uint64_t g_trace_at_us;
         if (g_trace_at_us && now > g_trace_at_us) { g_trace_at_us = 0; g_log_hle = 1; log_msg("HLE trace starts"); }
         extern uint64_t g_exit_after_us;

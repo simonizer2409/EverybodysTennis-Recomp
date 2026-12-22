@@ -47,6 +47,7 @@ class LauncherVm(app: Application) : AndroidViewModel(app) {
 
     /** Data that came with a private build of the app. */
     private fun prepare() {
+        Files.unpackPs2(getApplication())
         val img = Files.image(getApplication())
         if (img.exists()) return
         try { getApplication<Application>().assets.open("image.bin").use { i -> img.outputStream().use { i.copyTo(it) } } } catch (_: Exception) { }

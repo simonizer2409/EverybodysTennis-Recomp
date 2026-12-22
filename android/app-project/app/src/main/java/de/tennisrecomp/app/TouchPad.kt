@@ -23,6 +23,10 @@ class TouchPad(ctx: Context, ini: Ini, private val out: (Int, Int, Int) -> Unit)
     private val keys = listOf(
         Key(Btn.TRIANGLE, "T"), Key(Btn.CIRCLE, "C"), Key(Btn.CROSS, "X"), Key(Btn.SQUARE, "S"),
         Key(Btn.L, "L"), Key(Btn.R, "R"), Key(Btn.SELECT, "SELECT"), Key(Btn.START, "START"))
+    /** only in the character select, with Jun: 1 leads to the PS2 characters, 2 back to the PSP ones */
+    private val rosterKey = Key(Btn.R2, "PS2")
+    var roster = 0; set(v) { if (field != v) { field = v; invalidate() } }
+    private val shownKeys get() = if (roster != 0) keys + rosterKey else keys
     private var sx = 0f; private var sy = 0f; private var sr = 0f   // stick
     private var dx = 0f; private var dy = 0f; private var dr = 0f   // d-pad
     private val held = HashMap<Int, Int>()      // pointer -> key bits
@@ -44,6 +48,8 @@ class TouchPad(ctx: Context, ini: Ini, private val out: (Int, Int, Int) -> Unit)
         set(2, bx, by + d, 8.5f * u, 8.5f * u); set(3, bx - d, by, 8.5f * u, 8.5f * u)
         set(4, m + 14 * u, 10 * u, 13 * u, 6 * u); set(5, w - m - 14 * u, 10 * u, 13 * u, 6 * u)
         set(6, w / 2f - 12 * u, h - 6 * u, 9 * u, 4 * u); set(7, w / 2f + 12 * u, h - 6 * u, 9 * u, 4 * u)
+        // over the free place right of the picture's title and the player sign
+        rosterKey.x = w / 2f + min(w, h) * 0.24f; rosterKey.y = 7 * u; rosterKey.rx = 11 * u; rosterKey.ry = 5 * u
         sr = 15 * u; sx = m + sr + 3 * u; sy = h - m - sr - 1 * u
         dr = 13 * u; dx = m + sr + 3 * u; dy = sy - sr - dr - 5 * u
         line.strokeWidth = 0.5f * u
@@ -60,7 +66,7 @@ class TouchPad(ctx: Context, ini: Ini, private val out: (Int, Int, Int) -> Unit)
 
     private fun keysAt(x: Float, y: Float): Int {
         var b = 0
-        for (k in keys) { val a = (x - k.x) / (k.rx * 1.25f); val c = (y - k.y) / (k.ry * 1.25f); if (a * a + c * c <= 1f) b = b or k.bit }
+        for (k in shownKeys) { val a = (x - k.x) / (k.rx * 1.25f); val c = (y - k.y) / (k.ry * 1.25f); if (a * a + c * c <= 1f) b = b or k.bit }
         return b
     }
 
@@ -132,15 +138,15 @@ class TouchPad(ctx: Context, ini: Ini, private val out: (Int, Int, Int) -> Unit)
             c.drawPath(p, fill); c.drawPath(p, line)
             c.restore()
         }
-        for (k in keys) {
+        for (k in shownKeys) {
             paint(b and k.bit != 0)
             if (k.label.length > 1 || k.bit == Btn.L || k.bit == Btn.R) {
                 c.drawRoundRect(k.x - k.rx, k.y - k.ry, k.x + k.rx, k.y + k.ry, k.ry, k.ry, fill)
                 c.drawRoundRect(k.x - k.rx, k.y - k.ry, k.x + k.rx, k.y + k.ry, k.ry, k.ry, line)
                 text.color = line.color
                 val ts = text.textSize
-                if (k.label.length > 1) text.textSize = ts * 0.62f
-                c.drawText(k.label, k.x, k.y - (text.ascent() + text.descent()) / 2, text)
+                if (k.label.length > 3) text.textSize = ts * 0.62f
+                c.drawText(if (k === rosterKey) (if (roster == 2) "PSP" else "PS2") else k.label, k.x, k.y - (text.ascent() + text.descent()) / 2, text)
                 text.textSize = ts
                 continue
             }

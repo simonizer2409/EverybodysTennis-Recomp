@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Puts files into an APK and signs it (APK Signature Scheme v2, RSA 2048 / SHA-256). Standard library only.
 
-  apk.py <base.apk> <out.apk> <key file> <path in apk>=<file> ...
+  apk.py <base.apk> <out.apk> <key file> <path in apk>=<file or folder> ...
 
 The key file is made on the first run and has to stay the same for updates.
 """
@@ -151,9 +151,20 @@ def sign(contents, cd, count, key):
     return contents + block + cd + eocd(len(contents) + len(block))
 
 
+def expand(name, path):
+    """A folder: all its files (without costume.txt, a choice made on the PC)."""
+    if not os.path.isdir(path):
+        return [(name, path)]
+    out = []
+    for d, _, files in sorted(os.walk(path)):
+        rel = os.path.relpath(d, path).replace(os.sep, "/")
+        out += [(name + ("" if rel == "." else "/" + rel) + "/" + f, os.path.join(d, f)) for f in sorted(files) if f != "costume.txt"]
+    return out
+
+
 def main(argv):
     base, out, keyfile = argv[:3]
-    files = [a.split("=", 1) for a in argv[3:]]
+    files = [f for a in argv[3:] for f in expand(*a.split("=", 1))]
     contents, cd, count = add_files(*parse(open(base, "rb").read()), files)
     data = sign(contents, cd, count, load_key(keyfile))
     with open(out, "wb") as f:

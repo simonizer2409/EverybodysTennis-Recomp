@@ -32,3 +32,11 @@ android/app-project/.gradle/
 android/app-project/build/
 android/app-project/app/build/
 android/app-project/app/src/main/assets/
+
+# importer/: the built program and its saved choices
+/importer/*.exe
+/importer/data/
+/importer/backups/
+/importer/python.txt
+# Microsoft's WebView2 DLLs (NuGet package Microsoft.Web.WebView2), needed to build it
+/importer/quellcode/lib/

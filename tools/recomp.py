@@ -26,6 +26,8 @@ HOOKS = {
     # 0x0886BEFC: the same for the horizontal extents: wide formats (19.5:9) show more at the sides ("Hor+")
     0x0886BEFC: "hook_aspect_x(c);",
     0x0886BF1C: "hook_aspect(c);",
+    # player motion request (upper/lower body), for --trace-motion
+    0x088C23A8: "hook_motion(c);",
 }
 CHUNK = 160  # functions per output file
 

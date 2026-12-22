@@ -19,6 +19,8 @@ enum {
 
 static int g_status;   // 0 none, 2 running, 3 finished, 4 shutdown
 static uint32_t g_param;
+void ps2char_saveload(uint32_t buf, uint32_t size, const char *dir);  // ps2char.c: Jun's own loyalty
+void ps2char_save(uint32_t buf, uint32_t size, const char *dir);
 
 static void cstr(uint32_t a, char *out, int max) {
     int i = 0;
@@ -220,10 +222,15 @@ static uint32_t do_savedata(uint32_t p) {
             char own[MAX_PATH], psfo[MAX_PATH];
             snprintf(own, sizeof(own), "%s\\sfo.bin", dir);
             snprintf(psfo, sizeof(psfo), "%s\\PARAM.SFO", dir);
-            if (!file_exists(own) && file_exists(psfo)) return import_psp_save(p, dir, fname);
+            if (!file_exists(own) && file_exists(psfo)) {
+                uint32_t r = import_psp_save(p, dir, fname);
+                if (!r) ps2char_saveload(RD32(p + SD_DATABUF), RD32(p + SD_DATASIZE), dir);
+                return r;
+            }
         }
         int64_t n = read_file(path, RD32(p + SD_DATABUF), RD32(p + SD_DATABUFSIZE));
         WR32(p + SD_DATASIZE, (uint32_t)(n < 0 ? 0 : n));
+        if (n > 0) ps2char_saveload(RD32(p + SD_DATABUF), (uint32_t)n, dir);
         char info[MAX_PATH];
         snprintf(info, sizeof(info), "%s\\sfo.bin", dir);
         read_file(info, p + SD_SFO, 0x504);
@@ -231,6 +238,7 @@ static uint32_t do_savedata(uint32_t p) {
     }
     case 1: case 3: case 5: case 13: case 14: case 17: case 18: {  // save
         CreateDirectoryA(dir, NULL);
+        if (fname[0]) ps2char_save(RD32(p + SD_DATABUF), RD32(p + SD_DATASIZE), dir);  // Amorette's own loyalty in the save
         if (fname[0]) write_file(path, RD32(p + SD_DATABUF), RD32(p + SD_DATASIZE));
         char info[MAX_PATH];
         snprintf(info, sizeof(info), "%s\\sfo.bin", dir);

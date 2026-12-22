@@ -1,0 +1,27 @@
+﻿PS2-IMPORTER
+============
+Sucht sich aus deiner PS2-Disc von Everybody's Tennis (Europa) einen Charakter aus, lässt dich
+Kostüme, Mimik, Bewegungen und Stimme wählen und schreibt alles als Paket in einen Ordner.
+Mit diesem Paket wird der Charakter danach in den Recomp eingebaut. Der Importer selbst
+verändert weder das Spiel noch deine ISO.
+
+Start:      PS2-Importer.exe (im Ordner "importer" des Projekts lassen, er benutzt tools\ps2)
+Braucht:    Python 3 (ist auf diesem PC vorhanden). Anderer Ort: Pfad in python.txt neben die EXE.
+
+So geht es
+  1. "ISO wählen ..." und das PS2-Abbild öffnen.
+  2. Links einen Charakter anklicken.
+  3. Kostüme:    Haken = wird uebernommen. Anklicken zeigt das Kostüm in 3D.
+     Mimik:       je Lage im Spiel das Original der PS2 oder eine eigene Mischung.
+     Bewegungen:  anklicken spielt ab. "Verwenden" anklicken schließt eine Bewegung aus.
+                  Oben den PSP-Charakter wählen, auf dem der neue aufbaut.
+     Stimme:      Sprachfassung, Tonhöhe und welcher Ton wann kommt. "Szenen" sind
+                  Sieg, Niederlage, schlechte Bewertung, Umkleide und Auswahlmenüs.
+     Angaben:     Name, Hinweise, Zielordner.
+  4. "Exportieren". Das Paket heißt PS2-<Name> und liegt in Dokumente\PS2-Charaktere.
+
+3D-Ansicht: ziehen = drehen, Mausrad = Größe, Doppelklick = zurücksetzen, Leertaste = anhalten.
+Deine Auswahl wird laufend gespeichert (importer\data) und täglich gesichert (importer\backups).
+Zwischenspeicher: %LOCALAPPDATA%\PS2-Importer (kann gelöscht werden).
+
+Die Pakete enthalten Spieldaten von deiner Disc. Bitte nicht weitergeben oder hochladen.

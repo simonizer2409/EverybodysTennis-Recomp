@@ -1,7 +1,9 @@
 #pragma once
 #include <stdint.h>
 // User settings (bin\tennis.ini), changed in the in-game menu (Esc / F1, controller Select+Start).
-enum { PB_UP, PB_DOWN, PB_LEFT, PB_RIGHT, PB_CROSS, PB_CIRCLE, PB_SQUARE, PB_TRIANGLE, PB_L, PB_R, PB_START, PB_SELECT, PB_COUNT };
+enum { PB_UP, PB_DOWN, PB_LEFT, PB_RIGHT, PB_CROSS, PB_CIRCLE, PB_SQUARE, PB_TRIANGLE, PB_L, PB_R, PB_START, PB_SELECT,
+       PB_L2, PB_R2,  // no PSP buttons: the character select's roster page back / next (ps2char.c)
+       PB_COUNT };
 
 typedef struct {
     int renderer;     // 1 graphics card (Vulkan), 0 software; takes effect at the next start
@@ -42,6 +44,7 @@ typedef struct {
 extern Settings g_cfg;
 void settings_load(void);
 void settings_save(void);
+int settings_text_language(void);  // for texts within the game picture: 0 English, 1 French, 2 Spanish, 3 German, 4 Italian
 int settings_game_language(void);  // PSP language id for the game (automatic resolved)
 // a text in the menu language: TR(L"Deutsch", L"English")
 #define TR(de, en) (g_cfg.ui_lang ? (en) : (de))

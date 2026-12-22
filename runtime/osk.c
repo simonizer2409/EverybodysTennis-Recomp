@@ -5,6 +5,7 @@
 #include <windows.h>
 #include "hle.h"
 #include "log.h"
+#include "settings.h"
 
 char g_osk_auto[64];  // set by --name
 static int g_status;
@@ -33,7 +34,13 @@ static LRESULT CALLBACK osk_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     return DefWindowProcW(h, m, w, l);
 }
 
+// title, cancel, default question in the game's language (settings_text_language)
+static const WCHAR *OSK_TEXT[5][3] = {
+    { L"Text input", L"Cancel", L"Enter text:" }, { L"Saisie", L"Annuler", L"Saisir un texte :" }, { L"Entrada de texto", L"Cancelar", L"Introducir texto:" },
+    { L"Eingabe", L"Abbrechen", L"Text eingeben:" }, { L"Inserimento testo", L"Annulla", L"Inserisci il testo:" } };
+
 static int ask_text(int maxlen) {
+    const WCHAR **tx = OSK_TEXT[settings_text_language()];
     WNDCLASSW wc = { 0 };
     wc.lpfnWndProc = osk_proc;
     wc.hInstance = GetModuleHandleW(NULL);
@@ -41,7 +48,7 @@ static int ask_text(int maxlen) {
     wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
     wc.lpszClassName = L"TennisOsk";
     RegisterClassW(&wc);
-    HWND h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_DLGMODALFRAME, L"TennisOsk", L"Eingabe",
+    HWND h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_DLGMODALFRAME, L"TennisOsk", tx[0],
                              WS_CAPTION | WS_SYSMENU | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, 420, 170,
                              NULL, NULL, wc.hInstance, NULL);
     HFONT font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
@@ -50,7 +57,7 @@ static int ask_text(int maxlen) {
                               12, 50, 380, 24, h, (HMENU)100, wc.hInstance, NULL);
     HWND ok = CreateWindowW(L"BUTTON", L"OK", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 212, 86, 86, 28,
                             h, (HMENU)IDOK, wc.hInstance, NULL);
-    HWND ca = CreateWindowW(L"BUTTON", L"Abbrechen", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 306, 86, 86, 28, h,
+    HWND ca = CreateWindowW(L"BUTTON", tx[1], WS_CHILD | WS_VISIBLE | WS_TABSTOP, 306, 86, 86, 28, h,
                             (HMENU)IDCANCEL, wc.hInstance, NULL);
     SendMessageW(lbl, WM_SETFONT, (WPARAM)font, TRUE);
     SendMessageW(ed, WM_SETFONT, (WPARAM)font, TRUE);
@@ -81,7 +88,7 @@ static void sceUtilityOskInitStart(Ctx *c) {
     if (g_osk_auto[0]) {
         MultiByteToWideChar(CP_UTF8, 0, g_osk_auto, -1, g_text, 128);
     } else {
-        lstrcpynW(g_prompt, desc[0] ? desc : L"Text eingeben:", 256);
+        lstrcpynW(g_prompt, desc[0] ? desc : OSK_TEXT[settings_text_language()][2], 256);
         lstrcpynW(g_text, intext, 128);
         ok = ask_text(limit);
     }

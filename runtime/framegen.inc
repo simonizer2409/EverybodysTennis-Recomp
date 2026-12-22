@@ -451,8 +451,13 @@ static double fg_change(int wait) {
     for (int i = 0; i < VK_FRAMES; i++) {
         VFrame *f = &vk_fr[i];
         if (!f->pending || f->serial != g_fg_serial) continue;
-        if (wait) vk_check(p_vkWaitForFences(vkd, 1, &f->fence, VK_TRUE, 5000000000ull), "framegen: waiting");
-        else if (p_vkGetFenceStatus(vkd, f->fence) != VK_SUCCESS) return -1;
+        if (wait) {
+            // a stall of the whole PC (seen while the program had just started: the game's thread stuck 3 s as
+            // well) is no reason to stop: this is only a measurement, the picture is judged unchanged
+            VkResult r = p_vkWaitForFences(vkd, 1, &f->fence, VK_TRUE, 5000000000ull);
+            if (r == VK_TIMEOUT) { log_msg("framegen: the graphics card took over 5 s, measurement skipped"); return 0; }
+            vk_check(r, "framegen: waiting");
+        } else if (p_vkGetFenceStatus(vkd, f->fence) != VK_SUCCESS) return -1;
     }
     for (int i = 0; i < w * h; i++) {
         uint8_t n = g_fg_map[i * 4];

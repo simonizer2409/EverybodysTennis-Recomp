@@ -15,7 +15,7 @@ static const int g_items_video[] = { MI_RES, MI_ASPECT, MI_FULL, MI_SIZE, MI_SCA
 static const int g_items_color[] = { MI_BRIGHT, MI_CONTRAST, MI_SATUR, MI_BLOOM, MI_HDR, MI_HDRWHITE, MI_HDRGAMUT, MI_HDRBOOST, MI_COLRESET, -1 };
 static const int g_items_audio[] = { MI_VOL, MI_MUSIC, MI_SFX, -1 };
 static const int g_items_system[] = { MI_LANG, MI_GAMELANG, -1 };
-#define KEY_ROWS IT_KEY + 0, IT_KEY + 1, IT_KEY + 2, IT_KEY + 3, IT_KEY + 4, IT_KEY + 5, IT_KEY + 6, IT_KEY + 7, IT_KEY + 8, IT_KEY + 9, IT_KEY + 10, IT_KEY + 11, MI_KEYRESET, -1
+#define KEY_ROWS IT_KEY + 0, IT_KEY + 1, IT_KEY + 2, IT_KEY + 3, IT_KEY + 4, IT_KEY + 5, IT_KEY + 6, IT_KEY + 7, IT_KEY + 8, IT_KEY + 9, IT_KEY + 10, IT_KEY + 11, IT_KEY + 12, IT_KEY + 13, MI_KEYRESET, -1
 static const int g_items_p1[] = { MI_PLAYER, MI_DEV, KEY_ROWS };
 static const int g_items_p2[] = { MI_PLAYER, MI_VERSUS, MI_DEV, KEY_ROWS };
 

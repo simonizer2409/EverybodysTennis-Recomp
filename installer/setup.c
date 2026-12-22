@@ -7,11 +7,14 @@
 //
 // Command line:
 //   Setup.exe [/lang=de|en] [/S /iso=<image> [/target=windows|android|both] [/dir=<folder>] [/apkdir=<folder>]
-//             [/nodesktop] [/nostartmenu] [/importsave]]
+//             [/ps2iso=<image>] [/nodesktop] [/nostartmenu] [/importsave]]
 //   Uninstall.exe [/S] [/keepsaves]
 //
 // For Android the translated code is compiled for arm64 and put into the app (base.apk, without game code)
 // together with the memory image; the app is signed with a key that belongs to this user.
+//
+// Optional: with an image of the user's own PS2 disc of Everybody's Tennis (SCES-54535) tools/ps2 makes
+// the data for Jun as an additional character (folder ps2 next to the program, assets/ps2 in the Android app).
 #define COBJMACROS
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
@@ -48,6 +51,7 @@ enum {
     S_WELCOME_T, S_WELCOME, S_LANG, S_DISCLAIMER,
     S_TARGET_T, S_TARGET, S_WIN, S_WIN_D, S_ANDROID, S_ANDROID_D,
     S_ISO_T, S_ISO, S_BROWSE, S_ISO_OK, S_CHD_OK, S_ISO_BAD_OPEN, S_ISO_BAD_ID, S_ISO_BAD_EBOOT, S_ISO_BAD_HASH, S_FILTER,
+    S_PS2, S_PS2_OK, S_PS2_CHD, S_PS2_BAD, S_PS2_HAVE, S_PS2_FILTER, S_ST_PS2, S_ERR_PS2, S_ERR_PS2_ID,
     S_DIR_T, S_DIR, S_FREE, S_DESKTOP, S_STARTMENU, S_IMPORT, S_UPDATE, S_PICKDIR,
     S_APK_T, S_APK, S_APK_NOTE,
     S_PROG_T, S_PROG, S_ST_EXTRACT, S_ST_CHD, S_ST_DECRYPT, S_ST_RECOMP, S_ST_COMPILE, S_ST_LINK, S_ST_COPY, S_ST_FINISH, S_ST_APK_COMPILE, S_ST_APK,
@@ -102,6 +106,22 @@ static const wchar_t *g_text[S_COUNT][2] = {
     { L"✖ Das Spielprogramm weicht von der bekannten Fassung ab (verändertes oder beschädigtes Abbild).",
       L"✖ The game program differs from the known version (modified or damaged image)." },
     { L"Spielabbild (*.iso; *.chd)", L"Game image (*.iso; *.chd)" },
+    { L"Optional: Jun aus der PS2-Fassung als zusätzlicher Charakter. Dafür brauchst du ein Abbild (.iso oder .chd) "
+      L"deiner eigenen PS2-Disc von Everybody's Tennis (europäische Fassung, SCES-54535). Sonst leer lassen.",
+      L"Optional: Jun from the PS2 version as an additional character. This needs an image (.iso or .chd) of your own "
+      L"PS2 disc of Everybody's Tennis (European version, SCES-54535). Otherwise leave this empty." },
+    { L"✔ PS2-Disc erkannt. Jun findest du in der Charakterauswahl mit L2 / R2 (Tastatur: Bild auf / Bild ab).",
+      L"✔ PS2 disc found. In the character select, L2 / R2 (keyboard: Page Up / Page Down) lead to Jun." },
+    { L"✔ CHD-Abbild – es wird während der Installation geprüft.", L"✔ CHD image – it is checked during the installation." },
+    { L"✖ Das ist kein passendes PS2-Abbild (SCES-54535). Wähle ein anderes oder leere das Feld.",
+      L"✖ This is not a matching PS2 image (SCES-54535). Choose another one or empty the field." },
+    { L"Jun ist schon eingerichtet und bleibt erhalten.", L"Jun is already set up and is kept." },
+    { L"PS2-Abbild (*.iso; *.chd)", L"PS2 image (*.iso; *.chd)" },
+    { L"Bereite Jun aus der PS2-Fassung vor …", L"Preparing Jun from the PS2 version …" },
+    { L"Jun ließ sich nicht aus dem PS2-Abbild erstellen. Ist das Abbild vollständig? Ohne PS2-Abbild lässt sich das Spiel trotzdem installieren.",
+      L"Jun could not be made from the PS2 image. Is the image complete? The game can still be installed without it." },
+    { L"Das PS2-Abbild ist ein anderes Spiel oder eine andere Fassung. Benötigt wird Everybody's Tennis, europäische Fassung (SCES-54535). Ohne PS2-Abbild lässt sich das Spiel trotzdem installieren.",
+      L"The PS2 image is a different game or version. This needs Everybody's Tennis, European version (SCES-54535). The game can still be installed without it." },
     { L"Installationsort", L"Install location" },
     { L"Wohin soll das Spiel installiert werden? Benötigt werden etwa 1,7 GB (davon 1,4 GB für die Kopie deines Abbilds), "
       L"während der Installation vorübergehend etwa 0,6 GB mehr.",
@@ -180,6 +200,8 @@ static wchar_t g_apkdir[MAX_PATH];
 static int g_win = 1, g_android;  // what to make
 static int g_desktop = 1, g_startmenu = 1, g_import = 0, g_silent, g_update;
 static int g_iso_state;  // 0 nothing/bad, 1 valid ISO, 2 CHD (checked after unpacking)
+static wchar_t g_ps2[MAX_PATH];  // image of the PS2 disc (optional: Jun)
+static int g_ps2_ok;  // as check_ps2
 static Pak g_pak;
 static volatile LONG g_cancel;
 static HWND g_wnd;
@@ -280,6 +302,22 @@ static int check_iso(const wchar_t *path, wchar_t *msg, int n, uint8_t **elf_out
     if (elf_out) { *elf_out = elf; *elf_size = es; } else free(elf);
     wcsncpy(msg, T(S_ISO_OK), n);
     return 1;
+}
+
+// the European PS2 disc of Everybody's Tennis: SYSTEM.CNF names its program; 1 yes, 2 a CHD (jun_setup.py checks it), 0 no
+static int check_ps2(const wchar_t *path) {
+    if (has_ext(path, L".chd")) {
+        FILE *f = _wfopen(path, L"rb");
+        char m[8] = { 0 };
+        if (f) { fread(m, 1, 8, f); fclose(f); }
+        return memcmp(m, "MComprHD", 8) ? 0 : 2;
+    }
+    uint32_t n = 0;
+    uint8_t *cnf = iso_read_file(path, "SYSTEM.CNF", &n);
+    int ok = 0;
+    for (uint32_t i = 0; cnf && i + 11 <= n && !ok; i++) ok = !memcmp(cnf + i, "SCES_545.35", 11);
+    free(cnf);
+    return ok;
 }
 
 // ---------------------------------------------------------------- icon and manifest of the game
@@ -448,6 +486,7 @@ static void find_ppsspp(void) {
     }
 }
 
+static int g_copy_failed;
 static void copy_matching(const wchar_t *from, const wchar_t *pattern, const wchar_t *to, int dirs, int overwrite) {
     wchar_t pat[MAX_PATH];
     swprintf(pat, MAX_PATH, L"%ls\\%ls", from, pattern);
@@ -464,7 +503,7 @@ static void copy_matching(const wchar_t *from, const wchar_t *pattern, const wch
             if (!dirs) continue;
             if (dir_exists(d) && !overwrite) { logw(L"kept existing %ls", d); continue; }
             copy_matching(s, L"*", d, 1, 1);
-        } else CopyFileW(s, d, !overwrite);
+        } else if (!CopyFileW(s, d, !overwrite) && overwrite) { logw(L"cannot write %ls (%lu)", d, GetLastError()); g_copy_failed = 1; }
     } while (FindNextFileW(h, &fd));
     FindClose(h);
 }
@@ -603,6 +642,11 @@ static int make_apk(const wchar_t *py) {
     swprintf(tmp, MAX_PATH * 2, L"%ls\\out.apk", g_work);
     swprintf(cmd, 4096, L"\"%ls\" -I \"%ls\\tools\\apk.py\" android\\base.apk out.apk \"%ls\\android-key.txt\" "
              L"lib/arm64-v8a/libgame.so=libgame.so assets/image.bin=gen\\image.bin", py, g_work, keydir);
+    // Jun: made just now, else the ones of the Windows installation
+    wchar_t ps2[MAX_PATH + 32], have[MAX_PATH + 64];
+    swprintf(ps2, MAX_PATH + 32, L"%ls\\ps2", g_ps2[0] ? g_work : g_dir);
+    swprintf(have, MAX_PATH + 64, L"%ls\\jun_c00.ps2c", ps2);
+    if (file_exists(have)) swprintf(cmd + wcslen(cmd), 4096 - wcslen(cmd), L" \"assets/ps2=%ls\"", ps2);
     int r = run_tool(cmd, g_work);
     if (r) {
         wchar_t m[128];
@@ -685,6 +729,15 @@ static int do_install(void) {
     free(elf);
     if (!okw) return fail(T(S_ST_DECRYPT), T(S_ERR_WRITE));
 
+    // 3b. optional: Jun's data from the PS2 disc (kept in the work folder until the program is ready)
+    if (g_ps2[0]) {
+        status(T(S_ST_PS2));
+        progress(15);
+        swprintf(cmd, 4096, L"\"%ls\" -I -B \"%ls\\tools\\ps2\\jun_setup.py\" \"%ls\" \"%ls\" \"%ls\\eboot.elf\" \"%ls\\ps2\"", py, g_work, g_ps2, iso, g_work, g_work);
+        int e = run_tool(cmd, g_work);
+        if (e) return fail(T(S_ST_PS2), g_cancel ? T(S_CANCELLED) : T(e == 3 ? S_ERR_PS2_ID : S_ERR_PS2));
+    }
+
     // 4. translate to C
     status(T(S_ST_RECOMP));
     progress(16);
@@ -735,6 +788,13 @@ static int do_install(void) {
             if (!CopyFileExW(iso, q, copy_progress, NULL, &cancel, 0))
                 return fail(T(S_ST_COPY), g_cancel ? T(S_CANCELLED) : T(S_ERR_WRITE));
         }
+    }
+    if (g_ps2[0]) {  // the chosen costume (ps2\costume.txt) stays
+        swprintf(p, MAX_PATH, L"%ls\\ps2", g_work);
+        swprintf(q, MAX_PATH, L"%ls\\ps2", g_dir);
+        g_copy_failed = 0;
+        copy_matching(p, L"*", q, 1, 1);
+        if (g_copy_failed) return fail(T(S_ST_PS2), T(S_ERR_WRITE));
     }
     progress(98);
 
@@ -834,7 +894,7 @@ static int uninstall(int keep, int silent) {
     const wchar_t *files[] = { GAME_EXE, L"tennis.log", L"shaders.cache", L"README.md", L"README.de.md", L"LICENSE.txt", L"THIRD-PARTY-NOTICES.md",
                                L"avcodec-62.dll", L"avutil-60.dll", L"swresample-6.dll", NULL };
     for (int i = 0; files[i]; i++) { swprintf(p, MAX_PATH, L"%ls\\%ls", dir, files[i]); DeleteFileW(p); }
-    const wchar_t *dirs[] = { L"data", L"licenses", L"shots", NULL };
+    const wchar_t *dirs[] = { L"data", L"licenses", L"shots", L"ps2", NULL };
     for (int i = 0; dirs[i]; i++) { swprintf(p, MAX_PATH, L"%ls\\%ls", dir, dirs[i]); if (dir_exists(p)) delete_tree(p); }
     if (!keep) {
         swprintf(p, MAX_PATH, L"%ls\\memstick", dir);
@@ -863,7 +923,8 @@ enum { P_WELCOME, P_TARGET, P_ISO, P_DIR, P_APK, P_PROGRESS, P_DONE, P_COUNT };
 enum {
     ID_BACK = 100, ID_NEXT, ID_CANCEL, ID_TITLE, ID_TEXT, ID_LANGL, ID_LANG, ID_DISCL, ID_ISO, ID_ISOBROWSE, ID_ISOSTATE,
     ID_DIR, ID_DIRBROWSE, ID_FREE, ID_DESKTOP, ID_STARTMENU, ID_IMPORT, ID_UPDATE, ID_BAR, ID_STATUS, ID_PLAY,
-    ID_WIN, ID_WIND, ID_ANDROID, ID_ANDROIDD, ID_APKDIR, ID_APKBROWSE, ID_APKNOTE, ID_OPEN
+    ID_WIN, ID_WIND, ID_ANDROID, ID_ANDROIDD, ID_APKDIR, ID_APKBROWSE, ID_APKNOTE, ID_OPEN,
+    ID_PS2L, ID_PS2, ID_PS2BROWSE, ID_PS2STATE
 };
 
 static int g_page, g_dpi = 96, g_installing, g_ok;
@@ -877,6 +938,7 @@ typedef struct { int id, page; } PageCtl;
 static const PageCtl g_pagectl[] = {
     { ID_LANGL, P_WELCOME }, { ID_LANG, P_WELCOME }, { ID_DISCL, P_WELCOME },
     { ID_ISO, P_ISO }, { ID_ISOBROWSE, P_ISO }, { ID_ISOSTATE, P_ISO },
+    { ID_PS2L, P_ISO }, { ID_PS2, P_ISO }, { ID_PS2BROWSE, P_ISO }, { ID_PS2STATE, P_ISO },
     { ID_DIR, P_DIR }, { ID_DIRBROWSE, P_DIR }, { ID_FREE, P_DIR }, { ID_DESKTOP, P_DIR }, { ID_STARTMENU, P_DIR },
     { ID_IMPORT, P_DIR }, { ID_UPDATE, P_DIR },
     { ID_BAR, P_PROGRESS }, { ID_STATUS, P_PROGRESS },
@@ -897,6 +959,18 @@ static void update_free(void) {
     SetWindowTextW(ctl(ID_FREE), m);
 }
 
+static int iso_page_ok(void) { return g_iso_state && (g_ps2_ok || !g_ps2[0]); }
+static void set_ps2(const wchar_t *path) {
+    wchar_t have[MAX_PATH + 32];
+    if (path != g_ps2) wcsncpy(g_ps2, path, MAX_PATH - 1);
+    SetWindowTextW(ctl(ID_PS2), g_ps2);
+    g_ps2_ok = g_ps2[0] ? check_ps2(g_ps2) : 0;
+    swprintf(have, MAX_PATH + 32, L"%ls\\ps2\\jun_c00.ps2c", g_dir);
+    SetWindowTextW(ctl(ID_PS2STATE), g_ps2[0] ? T(g_ps2_ok == 1 ? S_PS2_OK : g_ps2_ok ? S_PS2_CHD : S_PS2_BAD) : file_exists(have) ? T(S_PS2_HAVE) : L"");
+    InvalidateRect(ctl(ID_PS2STATE), NULL, TRUE);
+    EnableWindow(ctl(ID_NEXT), iso_page_ok());
+}
+
 static void set_iso(const wchar_t *path) {
     wchar_t msg[512];
     wcsncpy(g_iso, path, MAX_PATH - 1);
@@ -907,7 +981,7 @@ static void set_iso(const wchar_t *path) {
     SetCursor(old);
     SetWindowTextW(ctl(ID_ISOSTATE), msg);
     InvalidateRect(ctl(ID_ISOSTATE), NULL, TRUE);
-    EnableWindow(ctl(ID_NEXT), g_iso_state != 0);
+    EnableWindow(ctl(ID_NEXT), iso_page_ok());
 }
 
 static void apply_texts(void) {
@@ -932,6 +1006,8 @@ static void apply_texts(void) {
     SetWindowTextW(ctl(ID_DISCL), T(S_DISCLAIMER));
     SetWindowTextW(ctl(ID_ISOBROWSE), T(S_BROWSE));
     SetWindowTextW(ctl(ID_DIRBROWSE), T(S_BROWSE));
+    SetWindowTextW(ctl(ID_PS2L), T(S_PS2));
+    SetWindowTextW(ctl(ID_PS2BROWSE), T(S_BROWSE));
     SetWindowTextW(ctl(ID_DESKTOP), T(S_DESKTOP));
     SetWindowTextW(ctl(ID_STARTMENU), T(S_STARTMENU));
     SetWindowTextW(ctl(ID_IMPORT), T(S_IMPORT));
@@ -948,6 +1024,7 @@ static void apply_texts(void) {
     SetWindowTextW(ctl(ID_NEXT), g_page == P_APK || (g_page == P_DIR && !g_android) ? T(S_INSTALL) : g_page == P_DONE ? (g_ok ? T(S_FINISH) : T(S_CLOSE)) : T(S_NEXT));
     SetWindowTextW(ctl(ID_CANCEL), T(S_CANCEL));
     if (g_page == P_ISO && g_iso[0]) set_iso(g_iso);
+    if (g_page == P_ISO) set_ps2(g_ps2);
     if (g_page == P_DIR) update_free();
 }
 
@@ -962,7 +1039,7 @@ static void show_page(int page) {
     }
     ShowWindow(ctl(ID_BACK), page >= P_TARGET && page <= P_APK ? SW_SHOW : SW_HIDE);
     ShowWindow(ctl(ID_CANCEL), page == P_DONE ? SW_HIDE : SW_SHOW);
-    EnableWindow(ctl(ID_NEXT), page != P_PROGRESS && (page != P_ISO || g_iso_state) && (page != P_TARGET || g_win || g_android));
+    EnableWindow(ctl(ID_NEXT), page != P_PROGRESS && (page != P_ISO || iso_page_ok()) && (page != P_TARGET || g_win || g_android));
     // the last page has more text
     SetWindowPos(ctl(ID_TEXT), NULL, 0, 0, S(552), S(page == P_DONE ? 220 : page == P_WELCOME ? 170 : 62), SWP_NOMOVE | SWP_NOZORDER);
     ShowWindow(ctl(ID_NEXT), page == P_PROGRESS ? SW_HIDE : SW_SHOW);
@@ -970,16 +1047,17 @@ static void show_page(int page) {
     InvalidateRect(g_wnd, NULL, TRUE);
 }
 
-static void browse_iso(void) {
+static void browse_iso(int ps2) {
     wchar_t file[MAX_PATH] = { 0 }, filter[128];
-    swprintf(filter, 128, L"%ls%lc*.iso;*.chd%lc%lc", T(S_FILTER), 0, 0, 0);
+    if (ps2) swprintf(filter, 128, L"%ls%lc*.iso;*.chd%lc%lc", T(S_PS2_FILTER), 0, 0, 0);
+    else swprintf(filter, 128, L"%ls%lc*.iso;*.chd%lc%lc", T(S_FILTER), 0, 0, 0);
     OPENFILENAMEW of = { sizeof(of) };
     of.hwndOwner = g_wnd;
     of.lpstrFilter = filter;
     of.lpstrFile = file;
     of.nMaxFile = MAX_PATH;
     of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER;
-    if (GetOpenFileNameW(&of)) set_iso(file);
+    if (GetOpenFileNameW(&of)) { if (ps2) set_ps2(file); else set_iso(file); }
 }
 
 static void browse_dir(int apk) {
@@ -1064,7 +1142,12 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         // image
         mk(L"EDIT", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, ID_ISO, 24, 130, 430, 24);
         mk(L"BUTTON", BS_PUSHBUTTON | WS_TABSTOP, ID_ISOBROWSE, 462, 129, 114, 26);
-        mk(L"STATIC", 0, ID_ISOSTATE, 24, 168, 552, 60);
+        mk(L"STATIC", 0, ID_ISOSTATE, 24, 162, 552, 36);
+        // the PS2 disc (optional)
+        mk(L"STATIC", 0, ID_PS2L, 24, 212, 552, 52);
+        mk(L"EDIT", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, ID_PS2, 24, 268, 430, 24);
+        mk(L"BUTTON", BS_PUSHBUTTON | WS_TABSTOP, ID_PS2BROWSE, 462, 267, 114, 26);
+        mk(L"STATIC", 0, ID_PS2STATE, 24, 300, 552, 36);
         // folder
         mk(L"EDIT", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, ID_DIR, 24, 130, 430, 24);
         mk(L"BUTTON", BS_PUSHBUTTON | WS_TABSTOP, ID_DIRBROWSE, 462, 129, 114, 26);
@@ -1122,6 +1205,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         SetBkColor(dc, RGB(255, 255, 255));
         SetTextColor(dc, RGB(26, 26, 26));
         if (id == ID_ISOSTATE) SetTextColor(dc, g_iso_state ? RGB(16, 124, 16) : RGB(196, 43, 28));
+        if (id == ID_PS2STATE) SetTextColor(dc, g_ps2[0] && !g_ps2_ok ? RGB(196, 43, 28) : RGB(16, 124, 16));
         if (id == ID_DISCL || id == ID_FREE || id == ID_WIND || id == ID_ANDROIDD || id == ID_APKNOTE) SetTextColor(dc, RGB(96, 96, 96));
         if (id == ID_TITLE) SetTextColor(dc, RGB(0, 84, 166));
         return (LRESULT)g_white;
@@ -1131,7 +1215,8 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case ID_LANG:
             if (HIWORD(w) == CBN_SELCHANGE) { g_en = (int)SendMessageW(ctl(ID_LANG), CB_GETCURSEL, 0, 0); apply_texts(); }
             break;
-        case ID_ISOBROWSE: browse_iso(); break;
+        case ID_ISOBROWSE: browse_iso(0); break;
+        case ID_PS2BROWSE: browse_iso(1); break;
         case ID_DIRBROWSE: browse_dir(0); break;
         case ID_APKBROWSE: browse_dir(1); break;
         case ID_WIN: case ID_ANDROID:
@@ -1146,6 +1231,13 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 if (wcscmp(p, g_iso)) set_iso(p);
             }
             break;
+        case ID_PS2:
+            if (HIWORD(w) == EN_KILLFOCUS) {
+                wchar_t p[MAX_PATH];
+                GetWindowTextW(ctl(ID_PS2), p, MAX_PATH);
+                if (wcscmp(p, g_ps2)) set_ps2(p);
+            } else if (HIWORD(w) == EN_CHANGE && g_ps2[0] && !GetWindowTextLengthW(ctl(ID_PS2))) set_ps2(L"");  // emptied: Next works again at once
+            break;
         case ID_DIR: if (HIWORD(w) == EN_CHANGE) update_free(); break;
         case ID_BACK:
             if (g_page == P_APK && !g_win) show_page(P_ISO);
@@ -1158,7 +1250,9 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 wchar_t p[MAX_PATH];
                 GetWindowTextW(ctl(ID_ISO), p, MAX_PATH);
                 if (wcscmp(p, g_iso)) set_iso(p);
-                if (g_iso_state) show_page(g_win ? P_DIR : P_APK);
+                GetWindowTextW(ctl(ID_PS2), p, MAX_PATH);
+                if (wcscmp(p, g_ps2)) set_ps2(p);
+                if (iso_page_ok()) show_page(g_win ? P_DIR : P_APK);
             } else if (g_page == P_DIR && g_android) show_page(P_APK);
             else if (g_page == P_DIR || g_page == P_APK) start_install();
             else if (g_page == P_DONE) {
@@ -1261,6 +1355,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
             status(L"%ls", g_iso[0] ? msg : L"/iso= missing");
             return 2;
         }
+        const wchar_t *ps2 = arg_value(argc, argv, L"/ps2iso=");
+        if (ps2) wcsncpy(g_ps2, ps2, MAX_PATH - 1);
+        if (g_ps2[0] && !check_ps2(g_ps2)) { status(L"%ls", T(S_PS2_BAD)); return 2; }
         int ok = (int)install_thread(NULL);
         status(ok ? L"OK" : L"FAILED: %ls: %ls", g_fail_step ? g_fail_step : L"", g_fail_msg);
         return ok ? 0 : 1;

@@ -215,6 +215,29 @@ Prozessor nicht.
 Mit der Grafikkarte sinkt die Grafikzeit auf dem Prozessor im Match von etwa 1,0 s auf 0,67 s pro 5 s,
 obwohl 16-mal so viele Pixel gezeichnet werden.
 
+## Jun aus der PS2-Fassung
+
+Optional. `tools\ps2\jun_setup.py PS2.iso|PS2.chd PSP.iso EBOOT.elf bin\ps2` erstellt alles aus den eigenen Discs
+(etwa 15 s), das Setup ruft es mit dem PS2-Abbild auf. Einzeln:
+
+- `jun_build.py`: Modell, Skelett, Texturen, Animationen und Mimik je Kostüm → `jun_c00.ps2c` bis `jun_c09.ps2c`
+- `jun_voice.py`: Stimmen → `voice\sas.bin`. Jeder Ton ist einem von Amorette zugeordnet und wird an dessen Anfang erkannt
+- `jun_pics.py`: Menübilder (Loyalität, Gesichter, Namenszug) → `jun_pics.bin`
+
+`runtime\ps2char.c` zeichnet sie statt der PSP-Figur (`ps2char_prim`, vor jedem Zeichenbefehl) und überträgt die PSP-Bewegungen
+auf ihr Skelett (`pose_psp`). Schläge, Aufschlag, Jubel im Stehen und die Siegerszene nutzen ihre eigenen PS2-Animationen. Im Spiel ist
+sie Amorette (Charakter 5): Die PS2-Seite der Auswahl setzt den Cursor dorthin, Name, Bilder und Töne werden ersetzt, solange
+Jun gewählt ist. Ihre Loyalität liegt in `PS2JUN.BIN` neben dem Spielstand und wird beim Speichern gegen Amorettes getauscht, der
+Spielstand selbst bleibt unverändert. Fehlt der Ordner `ps2`, ist alles davon aus.
+
+Android: Das Setup legt den Ordner `ps2` mit `tools\apk.py` als `assets/ps2` in die APK. Der Launcher entpackt ihn nach jeder
+Installation einmal in den Datenordner der App (`Files.unpackPs2`), `costume.txt` bleibt dabei stehen. L2 / R2 gehen getrennt
+an die Laufzeit (`platform_android.c`), außerhalb der Auswahl zählen sie als L / R. Farbauswahl (`ColourPicker.kt`), Schild und
+PS2-Knopf zeichnet die App über dem Bild (`GameActivity.overlay`).
+
+`importer\` ist ein eigenes Programm zum Ansehen und Zuordnen der übrigen PS2-Charaktere (bauen mit `quellcode\bauen.ps1`). Es ist
+nicht im Setup, und die Laufzeit lädt seine Pakete noch nicht.
+
 ## Bauen und Starten
 
 Einmalig (Abbild nach `game\disc.iso`, Programm entschlüsseln nach `game\EBOOT.elf`, erster Build):
@@ -256,7 +279,7 @@ Funktion.
 ## Aufbau
 
 ```
-tools/chd.py          CHD-v5-Leser (lzma/zlib/huff, CRC-geprüft), schreibt game\disc.iso
+tools/chd.py          CHD-v5-Leser (lzma/zlib/huff/flac, auch createcd, CRC-geprüft), schreibt game\disc.iso
 tools/iso.py          ISO9660 auflisten/extrahieren
 tools/recomp.py       Loader, Relocation, Funktions-/Sprungtabellen-Erkennung, MIPS → C
 tools/nid_from_ppsspp.py  Namen der Systemfunktionen aus der lokalen PPSSPP-Installation (optional)

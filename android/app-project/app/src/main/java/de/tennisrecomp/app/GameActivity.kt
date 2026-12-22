@@ -42,6 +42,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var touch: TouchPad
     private lateinit var fpsText: TextView
     private lateinit var sign: TextView
+    private lateinit var picker: ColourPicker
     private lateinit var prefs: Ini
     private val main = Handler(Looper.getMainLooper())
     private val pads = Array(2) { PadInput() }
@@ -63,6 +64,8 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
             setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER; visibility = View.GONE
         }
         frame.addView(sign, FrameLayout.LayoutParams(-2, -2))
+        picker = ColourPicker(this).apply { visibility = View.GONE }
+        frame.addView(picker, FrameLayout.LayoutParams(-2, -2))
         touch = TouchPad(this, prefs) { buttons, x, y -> touchState(buttons, x, y) }
         frame.addView(touch, FrameLayout.LayoutParams(-1, -1))
         fpsText = TextView(this).apply { setTextColor(Color.WHITE); textSize = 14f; setShadowLayer(4f, 0f, 0f, Color.BLACK); setPadding(32, 12, 0, 0) }
@@ -133,6 +136,9 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
             leftMargin = ox + pw * 146 / 480; topMargin = oy + ph * 4 / 272; width = pw * 92 / 480; height = ph * 25 / 272
         }
         sign.setTextSize(0, ph * 14f / 272f)
+        (picker.layoutParams as FrameLayout.LayoutParams).apply {
+            leftMargin = ox + pw * 92 / 480; topMargin = oy + ph * 150 / 272; width = pw * 296 / 480; height = ph * 92 / 272
+        }
     }
 
     private fun hideBars() {
@@ -197,8 +203,10 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_L -> Btn.CIRCLE
         KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_J -> Btn.SQUARE
         KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_I -> Btn.TRIANGLE
-        KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_Q -> Btn.L
-        KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.KEYCODE_E -> Btn.R
+        KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_Q -> Btn.L
+        KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_PAGE_UP -> Btn.L2
+        KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_E -> Btn.R
+        KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.KEYCODE_PAGE_DOWN -> Btn.R2
         KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_ENTER -> Btn.START
         KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_DEL -> Btn.SELECT
         KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_W -> Btn.UP
@@ -228,7 +236,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         d.hat = (if (hx < -0.5f) Btn.LEFT else if (hx > 0.5f) Btn.RIGHT else 0) or (if (hy < -0.5f) Btn.UP else if (hy > 0.5f) Btn.DOWN else 0)
         val l = maxOf(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE))
         val r = maxOf(e.getAxisValue(MotionEvent.AXIS_RTRIGGER), e.getAxisValue(MotionEvent.AXIS_GAS))
-        d.trig = (if (l > 0.4f) Btn.L else 0) or (if (r > 0.4f) Btn.R else 0)
+        d.trig = (if (l > 0.4f) Btn.L2 else 0) or (if (r > 0.4f) Btn.R2 else 0)
         if (d.x != 128 || d.y != 128 || d.hat != 0) touch.padUsed()
         send(p)
         return true
@@ -276,12 +284,17 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
             .setPositiveButton(android.R.string.ok) { _, _ -> finish() }.show()
     }
 
-    /** Whose turn it is in the character select (0: no sign). */
+    /** Over the picture: whose turn it is in the character select (0: no sign), the touch button for the PS2 characters
+     *  (roster, see TouchPad) and the colours of Jun's costume (pick: 0 none, else 1 + costume * 5 + colour).
+     *  lang: the game's language, 0 English, 1 French, 2 Spanish, 3 German, 4 Italian. */
     @Suppress("unused")
-    fun banner(player: Int) = runOnUiThread {
+    fun overlay(player: Int, lang: Int, roster: Int, pick: Int) = runOnUiThread {
+        touch.roster = roster
+        picker.visibility = if (pick == 0) View.GONE else View.VISIBLE
+        if (pick != 0) picker.show((pick - 1) / 5, (pick - 1) % 5, lang)
         sign.visibility = if (player == 0) View.GONE else View.VISIBLE
         if (player != 0) {
-            sign.text = getString(R.string.player, player)
+            sign.text = arrayOf("Player", "Joueur", "Jugador", "Spieler", "Giocatore")[lang.coerceIn(0, 4)] + " " + player
             sign.background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = 999f
                 colors = if (player == 1) intArrayOf(0xFFF0404C.toInt(), 0xFFC0101E.toInt()) else intArrayOf(0xFF3F8CF0.toInt(), 0xFF1450B8.toInt())

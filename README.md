@@ -22,6 +22,7 @@ emulator is running.
 - Keyboard and controllers: Xbox (XInput), DualSense, DualSense Edge and DualShock 4 (USB or Bluetooth, no
   extra software)
 - **HDR**, anti-aliasing, colour settings and sharper scaling; generated pictures with your own `Lossless.dll`
+- **Jun from the PS2 version** as an additional character, made from your own PS2 disc (optional, Windows and Android)
 - **Import your saves** from a PSP or from PPSSPP
 - Menus in German or English, game language English, French, Spanish, German or Italian
 - Fullscreen, window sizes, sharp or smooth scaling, volume controls, fast loading, key remapping
@@ -34,6 +35,7 @@ emulator is running.
 - An image of **your own** *Everybody's Tennis* UMD, European version **UCES01420**, as `.iso` or `.chd`.
   You can dump your UMD with a PSP running custom firmware. The North American *Hot Shots Tennis: Get a
   Grip* and the Japanese version are different programs and are not supported.
+- Optional, only for Jun: an image (`.iso` or `.chd`) of **your own** PS2 disc of *Everybody's Tennis*, European version **SCES-54535**
 
 ## Installation
 
@@ -41,6 +43,7 @@ emulator is running.
 2. Start it. Windows SmartScreen may warn because the setup is not signed: click **More info → Run anyway**.
 3. Choose your language, tick **Windows**, **Android** or both, then select your disc image and the install folder.
    The setup checks the image (disc ID and a checksum of the decrypted program) before anything is installed.
+   For Jun, also select the image of your PS2 disc there. Otherwise leave that field empty.
 4. Click **Install**. The setup decrypts the game program, translates it to C and compiles it with the
    bundled compiler. Depending on your PC this takes two to ten minutes.
 
@@ -51,10 +54,10 @@ saves and settings are kept.
 The setup can also run silently:
 
 ```powershell
-EverybodysTennisRecomp-Setup-0.6.exe /S /iso="D:\Games\Everybodys Tennis.iso" /lang=en
+EverybodysTennisRecomp-Setup-0.7.exe /S /iso="D:\Games\Everybodys Tennis.iso" /lang=en
 ```
 
-Options: `/target=windows|android|both`, `/apkdir=<folder>` (Android app), `/dir=<folder>`, `/nodesktop`, `/nostartmenu`, `/importsave` (import the PPSSPP save).
+Options: `/ps2iso=<image>` (PS2 disc, for Jun), `/target=windows|android|both`, `/apkdir=<folder>` (Android app), `/dir=<folder>`, `/nodesktop`, `/nostartmenu`, `/importsave` (import the PPSSPP save).
 
 **Uninstall:** *Settings → Apps → Installed apps → Everybody's Tennis Recomp*, or `Uninstall.exe` in the
 install folder. You are asked whether to keep your saves.
@@ -66,6 +69,7 @@ own disc image**:
 
 1. Start the setup (the same file as for Windows) and select **Android**. Windows and Android together works too.
 2. Choose your disc image and a folder and click **Install**. This usually takes only a few minutes.
+   For Jun, also select the image of your PS2 disc. Her data then goes into the app; the phone does not need that image.
 3. Copy `EverybodysTennis.apk` and your disc image (`.iso` or `.chd`) to the phone.
 4. Tap the APK on the phone and allow the installation. In the app, choose your disc image.
 
@@ -85,7 +89,7 @@ install over the old one. Without a window: `/S /target=android /iso=<image> /ap
 | D-pad | Arrow keys / WASD | D-pad |
 | Analog stick | – | Left stick |
 | ✕ / ○ / □ / △ | K (or Space) / L / J / I | A / B / X / Y or ✕ / ○ / □ / △ |
-| L / R | Q / E | LB / RB or L1 / R1, or the triggers |
+| L / R | Q / E | LB / RB or L1 / R1, or the triggers (in the character select the triggers switch to the PS2 characters) |
 | Start / Select | Enter / Backspace | Start / Back or Options / Create |
 
 **F11** or **Alt+Enter** toggles fullscreen. Keys and controller buttons can be remapped for each
@@ -136,6 +140,26 @@ Settings are stored in `tennis.ini` in the install folder.
 
 Story mode stays single player. The wireless mode of the PSP version is not available.
 
+## Jun from the PS2 version
+
+With an image of your own PS2 disc (SCES-54535) the setup makes Jun's data. On Windows it goes into the folder `ps2` next to the program, on Android into the app.
+
+- **Choosing her:** in the character select, **L2 / R2** (keyboard: Page Up / Page Down) switch between the PSP and the PS2
+  characters. L / R still change the racket. With touch controls, a **PS2** button appears at the top of the character select.
+- **Costumes:** the locker shows her two costumes. ✕ opens the choice of five colours, ○ goes back.
+- **Loyalty:** hers is separate from Amorette's and is kept in `PS2JUN.BIN` in the save folder.
+- **Adding or removing her later:** run the setup again and select the PS2 image; delete the folder `ps2` to remove her.
+  For Android, build the app again with the PS2 image and install it over the old one.
+
+Model, expressions, voice, shots, serve and cheers are from the PS2 version; her other movements are the PSP version's. Inside
+the game she uses Amorette's slot, so some records and pictures are shared with Amorette.
+
+> The folder `ps2` holds data from your disc. **Please do not share or upload it.**
+
+`importer/` holds the source of a separate Windows tool (in German) for looking at the characters of the PS2 disc and preparing
+their costumes, expressions and voices. It is not part of the setup, and the game cannot load its packages yet. Building it needs the DLLs of Microsoft's NuGet package
+`Microsoft.Web.WebView2` in `importer\quellcode\lib\`.
+
 ## Importing saves from a PSP or PPSSPP
 
 The setup offers to import a PPSSPP save if it finds one in `Documents\PPSSPP\PSP\SAVEDATA`. To import
@@ -152,6 +176,7 @@ be imported.
 - The on-screen keyboard (e.g. for your player name) is a small Windows input box.
 - Bezier/spline surfaces of the graphics engine are not drawn yet.
 - The two-player mode was tested with scripted input, not yet with two real controllers.
+- Jun on Android was tested in the emulator, not on a real phone. Her shadow and a few menu pictures are still Amorette's.
 - The game runs at its original 30 frames per second; its logic is tied to the frame rate.
 
 ## Troubleshooting
@@ -174,6 +199,8 @@ be imported.
   file system (reading the ISO directly), savedata (with PSP save encryption), audio (SAS, ATRAC3 through
   FFmpeg), videos (PSMF), fonts (PGF), the graphics engine (vertex processing on the CPU, rasterisation with
   Vulkan or in software), input and the settings menu.
+- `tools/ps2/` reads the PS2 disc (models, animations, expressions, voices) and writes Jun's data; `runtime/ps2char.c` draws her in
+  the place of a PSP character and moves her with the game's motions.
 - `installer/` is the setup: ISO/CHD reading, decryption of the encrypted `EBOOT.BIN`
   (KIRK command 1, AES via Windows BCrypt), the wizard, and the uninstaller.
 
@@ -198,7 +225,7 @@ Building the release setup (needs a finished build and a toolchain that also con
 `python\`):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Version 0.6
+powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Version 0.7
 ```
 
 Building the release setup additionally needs (for Android) JDK 17, the Android SDK with NDK, and the FFmpeg 8.1 Android jars of
@@ -208,7 +235,7 @@ Building the release setup additionally needs (for Android) JDK 17, the Android 
 powershell -ExecutionPolicy Bypass -File android\native\build.ps1
 ```
 
-`release.ps1` writes `dist\EverybodysTennisRecomp-Setup-0.6.exe` and `dist\SHA256SUMS.txt`. The setup contains
+`release.ps1` writes `dist\EverybodysTennisRecomp-Setup-0.7.exe` and `dist\SHA256SUMS.txt`. The setup contains
 the prebuilt runtime, the recompiler, a trimmed compiler and Python – but no game code or data. The
 folders `game\`, `generated\`, `bin\` and `build\` contain material derived from the game and must never
 be published.
