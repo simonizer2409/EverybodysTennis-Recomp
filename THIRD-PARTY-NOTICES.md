@@ -30,6 +30,7 @@ The PSP file and encryption formats used by the setup and the runtime (ISO 9660,
 `EBOOT.BIN` container, KIRK command 1, the savedata encryption) are implemented from public documentation by
 the PSP homebrew and emulation community, in particular the [PPSSPP](https://github.com/hrydgard/ppsspp)
 project's descriptions of these formats. No PPSSPP code is included.
+The checksums in `runtime/xxhash.inc` follow the published description of xxHash by Yann Collet; the code is our own.
 
 ## Trademarks
 

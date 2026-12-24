@@ -285,6 +285,10 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     @Suppress("unused")
     fun packs(): Array<String>? = textures?.packs?.map { it.name }?.toTypedArray()
 
+    /** The pictures in such a pack, one name in a line. */
+    @Suppress("unused")
+    fun packNames(folder: Int): String? = textures?.packs?.getOrNull(folder)?.names?.joinToString("\n")
+
     /** A file of such a pack: file descriptor, -1 if it is not there. */
     @Suppress("unused")
     fun packFile(folder: Int, name: String): Int = textures?.file(folder, name) ?: -1

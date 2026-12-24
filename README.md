@@ -54,7 +54,7 @@ saves and settings are kept.
 The setup can also run silently:
 
 ```powershell
-EverybodysTennisRecomp-Setup-0.8.exe /S /iso="D:\Games\Everybodys Tennis.iso" /lang=en
+EverybodysTennisRecomp-Setup-0.8.1.exe /S /iso="D:\Games\Everybodys Tennis.iso" /lang=en
 ```
 
 Options: `/ps2iso=<image>` (PS2 disc, for Jun), `/target=windows|android|both`, `/apkdir=<folder>` (Android app), `/dir=<folder>`, `/nodesktop`, `/nostartmenu`, `/importsave` (import the PPSSPP save).
@@ -131,14 +131,16 @@ Settings are stored in `tennis.ini` in the install folder.
 
 The game can replace its textures with finer ones. **No pack is included**, because upscaled textures are pictures from the game.
 
-- A pack is a folder with KTX2 pictures (UASTC) and an `index.hd2`. Several packs go into subfolders of their own; if two have
-  the same texture, the first folder by name wins. The layout of `index.hd2` is described in `runtime/texpack.inc`.
+- The format is the one of PPSSPP: a folder `UCES01420` with KTX2 pictures (UASTC, names made with `xxh64` and
+  `ignoreAddress = true`). Pictures in PNG or other formats are not read. Several packs go into subfolders of their own;
+  if two have the same texture, the first folder by name wins.
 - **Windows:** put packs into `textures\` in the install folder, or choose any other folder: *Settings → Video → Folder for
   texture packs*. The Del key goes back to `textures`.
 - **Android:** copy the pack to the phone or SD card and choose its folder in the app: *Settings → Texture pack → Choose folder*.
   The app only reads it, nothing is copied. Android does not allow choosing the top level of the storage or the folder
   *Download* itself, so use a folder inside.
-- Packs for PPSSPP use the same pictures but have no `index.hd2`, so they do not work as they are.
+- You can also choose PPSSPP's own folder `PSP\TEXTURES`. Then both programs use the same files.
+- The names of Jun's textures are made in the same way. PPSSPP does not know her and ignores them.
 - On and off: the switch *Texture pack* (Windows: takes effect at once; Android: with the next start of the game). If a pack was copied while the game was running, the switch searches again.
 - Uninstalling leaves the folder `textures` in place.
 
@@ -243,7 +245,7 @@ Building the release setup (needs a finished build and a toolchain that also con
 `python\`):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Version 0.8
+powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Version 0.8.1
 ```
 
 Building the release setup additionally needs (for Android) JDK 17, the Android SDK with NDK, and the FFmpeg 8.1 Android jars of
@@ -254,7 +256,7 @@ Building the release setup additionally needs (for Android) JDK 17, the Android 
 powershell -ExecutionPolicy Bypass -File android\native\build.ps1
 ```
 
-`release.ps1` writes `dist\EverybodysTennisRecomp-Setup-0.8.exe` and `dist\SHA256SUMS.txt`. The setup contains
+`release.ps1` writes `dist\EverybodysTennisRecomp-Setup-0.8.1.exe` and `dist\SHA256SUMS.txt`. The setup contains
 the prebuilt runtime, the recompiler, a trimmed compiler and Python – but no game code or data. The
 folders `game\`, `generated\`, `bin\` and `build\` contain material derived from the game and must never
 be published.

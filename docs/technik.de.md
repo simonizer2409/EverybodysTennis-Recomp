@@ -194,11 +194,11 @@ Prozessor aus, ohne ihn zu kopieren, sieht es einen veralteten Stand. In den Tes
 
 ### Texturpakete
 
-`runtime/texpack.inc` ersetzt Texturen durch KTX2-Bilder aus `textures` oder dem gewählten Ordner. Erkannt werden sie an der CRC32 der Pixel im
-Spielspeicher und der Palette. Drei Nebenthreads lesen und entpacken nach BC7 oder, wo die Grafik das nicht kann (Handys), nach ASTC 4x4 (`ktx.dll`, `libktx.so`), bis dahin zeigt das Spiel das Original.
+`runtime/texpack.inc` ersetzt Texturen durch KTX2-Bilder aus `textures` oder dem gewählten Ordner. Die Dateinamen sind
+die von PPSSPP: XXH32 der Palette mit Format und Größe, dann XXH64 der Pixel im Spielspeicher (`runtime/xxhash.inc`). Drei Nebenthreads lesen und entpacken nach BC7 oder, wo die Grafik das nicht kann (Handys), nach ASTC 4x4 (`ktx.dll`, `libktx.so`), bis dahin zeigt das Spiel das Original.
 Höchstens 768 MB Grafikspeicher, danach fliegt das am längsten nicht benutzte Bild raus. `--debug` schreibt jedes geladene Bild ins Log.
 Unter Android wählt man den Ordner über den Dateidialog des Systems (Storage Access Framework). `TexturePacks.kt` öffnet die Dateien
-und gibt der Laufzeit nur die Dateinummern (`platform_packs`, `platform_pack_open` in `platform_android.c`). Diese Aufrufe laufen nur in
+und gibt der Laufzeit nur die Dateinummern (`platform_packs`, `platform_pack_names`, `platform_pack_open` in `platform_android.c`). Diese Aufrufe laufen nur in
 den Nebenthreads, denn die Threads des Spiels sind Fibers und dürfen Java nicht aufrufen.
 
 ### Software-Renderer

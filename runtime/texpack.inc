@@ -1,15 +1,20 @@
 // Texture packs (graphics card): included by render_vk.inc.
 //
-// A pack is a folder with an index.hd2 and KTX2 pictures (UASTC): <root>\textures or any folder in it, or a folder the
-// user chose. The packs are the user's own; none comes with the program. A texture is recognised by the checksum of its
-// pixels in the game's memory and of its palette. The picture is read and unpacked on worker threads (ktx.dll or
-// libktx.so, from KTX-Software) to what the graphics unit knows: BC7 on a PC, ASTC on a phone. The game shows its own
-// texture until the other one is there. The switch in the menu takes effect at once.
+// A pack is a folder as PPSSPP uses it: KTX2 pictures (UASTC) whose names are checksums, and textures.ini. Packs are looked
+// for in <root>\textures or a folder the user chose: that folder itself and those in it. The packs are the user's own; none
+// comes with the program. The picture is read and unpacked on worker threads (ktx.dll or libktx.so, from KTX-Software) to
+// what the graphics unit knows: BC7 on a PC, ASTC on a phone. The game shows its own texture until the other one is there.
+// The switch in the menu takes effect at once.
 //
 // On Android an app may only read a folder the user chose through the system: such a pack has the folder name "@<n>", and
 // Java opens its files (GameActivity.packFile). It may be slow, so the packs are looked for on a thread there.
 //
-// index.hd2: for each texture 44 bytes HdHead, then the file name without .ktx2 in 32 bytes.
+// File names: 24 hexadecimal digits, made from a texture as PPSSPP does it (TextureReplacer, TextureCacheCommon):
+//   8  address in the game's memory; not used here (ignoreAddress)
+//   8  palette: XXH32 of what was loaded ^ the command CLUTFORMAT ^ the texture's size (log2 h << 8 | log2 w)
+//   8  pixels: the low half of XXH64; row by row if a row in memory is longer than the texture
+// Palette or pixels may be 0: then only the other one has to fit. The picture covers the whole texture as the game declares
+// it. Of textures.ini only "hash" is read: it has to be xxh64, which is also taken if there is no such file.
 
 #include <stdio.h>
 #ifdef __ANDROID__
@@ -18,10 +23,10 @@
 #include <sys/resource.h>
 int platform_packs(char (*name)[64], int max);          // folders in the chosen one, -1: none chosen (platform_android.c)
 int platform_pack_open(int folder, const char *name);  // file descriptor or -1
+char *platform_pack_names(int folder);                 // its pictures, one in a line; to be freed
 void platform_java_detach(void);
 #endif
-typedef struct { uint32_t magic; int fmt, pitch, rows, w, h, W, H, levels; uint32_t crc, pal; } HdHead;
-typedef struct { HdHead h; uint16_t dir; char name[32]; } HdTex;
+typedef struct { uint64_t id; uint32_t addr, dir; } HdTex;  // id: palette << 32 | pixels
 typedef struct HdJob {
     struct HdJob *next;
     char path[340];
@@ -31,11 +36,11 @@ typedef struct HdJob {
     double ms;
 } HdJob;
 
-#define HD_MAGIC 0x31544448u
 #define HD_DIRS 32
 
-static HdTex *hd_list;
+static HdTex *hd_list;         // sorted by id
 static int hd_n;               // textures in all packs
+static int hd_room_for;        // in hd_list
 static volatile int hd_ready;  // 0 not looked yet, 1 looking (Android), 2 done
 static size_t hd_budget = (size_t)768 << 20;  // graphics memory for the pictures of the packs
 static VkFormat hd_format = VK_FORMAT_BC7_UNORM_BLOCK;
@@ -53,28 +58,6 @@ static int (*k_offset)(void *, uint32_t, uint32_t, uint32_t, size_t *);
 static uint8_t *(*k_data)(void *);
 static size_t (*k_size)(void *);
 static void (*k_destroy)(void *);
-
-// CRC-32 (as in zip files), eight bytes at a time
-static uint32_t hd_crc(const uint8_t *p, size_t n) {
-    static uint32_t t[8][256];
-    if (!t[0][1]) {
-        for (uint32_t i = 0; i < 256; i++) {
-            uint32_t v = i;
-            for (int k = 0; k < 8; k++) v = v & 1 ? v >> 1 ^ 0xEDB88320u : v >> 1;
-            t[0][i] = v;
-        }
-        for (int j = 1; j < 8; j++) for (int i = 0; i < 256; i++) t[j][i] = t[j - 1][i] >> 8 ^ t[0][t[j - 1][i] & 255];
-    }
-    uint32_t c = 0xFFFFFFFFu;
-    for (; n >= 8; n -= 8, p += 8) {
-        uint32_t a, b;
-        memcpy(&a, p, 4); memcpy(&b, p + 4, 4);
-        a ^= c;
-        c = t[7][a & 255] ^ t[6][a >> 8 & 255] ^ t[5][a >> 16 & 255] ^ t[4][a >> 24] ^ t[3][b & 255] ^ t[2][b >> 8 & 255] ^ t[1][b >> 16 & 255] ^ t[0][b >> 24];
-    }
-    while (n--) c = t[0][(c ^ *p++) & 255] ^ c >> 8;
-    return ~c;
-}
 
 // ---- worker threads
 
@@ -183,31 +166,80 @@ static int hd_library(void) {  // ktx.dll next to the program, else from an inst
     }
     return 1;
 }
-static void hd_pack(const char *dir) {
-    char p[340];
-    struct { HdHead h; char name[32]; } r;
-    if (hd_ndir >= HD_DIRS) return;
-    snprintf(p, sizeof(p), "%s\\index.hd2", dir);
-    FILE *ix = hd_open(p);
-    if (!ix) return;
-    fseek(ix, 0, SEEK_END);
-    int n = (int)(ftell(ix) / (long)sizeof(r)), from = hd_n;
-    fseek(ix, 0, SEEK_SET);
-    HdTex *l = realloc(hd_list, sizeof(HdTex) * (size_t)(hd_n + n + 1));
-    if (l) {
-        hd_list = l;
-        for (int i = 0; i < n && fread(&r, sizeof(r), 1, ix) == 1; i++) {
-            if (r.h.magic != HD_MAGIC || r.h.pitch <= 0 || r.h.rows <= 0 || r.h.w <= 0 || r.h.h <= 0) continue;
-            HdTex *t = &hd_list[hd_n++];
-            t->h = r.h;
-            t->dir = (uint16_t)hd_ndir;
-            memcpy(t->name, r.name, 32);
-            t->name[31] = 0;
-        }
-        snprintf(hd_dir[hd_ndir++], sizeof(hd_dir[0]), "%s", dir);
-        log_msg("textures: %d in %s", hd_n - from, dir);
+static int hd_hex(const char *s, uint32_t *v) {  // eight digits, small letters as PPSSPP writes them
+    *v = 0;
+    for (int i = 0; i < 8; i++) {
+        int c = s[i], d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        if (d < 0) return 0;
+        *v = *v << 4 | (uint32_t)d;
     }
-    fclose(ix);
+    return 1;
+}
+static void hd_add(const char *name) {  // 24 digits and .ktx2
+    uint32_t addr, pal, px;
+    if (strlen(name) != 29 || !hd_hex(name, &addr) || !hd_hex(name + 8, &pal) || !hd_hex(name + 16, &px) || !(pal | px)) return;
+    if (hd_n == hd_room_for) {
+        int n = hd_room_for ? hd_room_for * 2 : 8192;
+        HdTex *l = realloc(hd_list, sizeof(HdTex) * (size_t)n);
+        if (!l) return;
+        hd_list = l;
+        hd_room_for = n;
+    }
+    hd_list[hd_n++] = (HdTex){ (uint64_t)pal << 32 | px, addr, (uint32_t)hd_ndir };
+}
+static int hd_ini(const char *dir) {  // 0: the names in this pack are made with another checksum
+    char p[340], l[256], v[32];
+    int ok = 1;
+    snprintf(p, sizeof(p), "%s\\textures.ini", dir);
+    FILE *f = hd_open(p);
+    if (!f) return 1;
+    while (fgets(l, sizeof(l), f))
+        if (sscanf(l, " hash = %31[a-zA-Z0-9]", v) == 1 && _stricmp(v, "xxh64")) { log_msg("textures: %s has hash = %s, only xxh64 is supported", dir, v); ok = 0; }
+    fclose(f);
+    return ok;
+}
+static void hd_pack(const char *dir) {
+    int from = hd_n;
+    if (hd_ndir >= HD_DIRS) return;
+#ifdef __ANDROID__
+    if (dir[0] == '@') {
+        char *all = platform_pack_names(atoi(dir + 1));
+        for (char *s = all, *e; s && *s; s = e) {
+            e = s + strcspn(s, "\n");
+            if (*e) *e++ = 0;
+            hd_add(s);
+        }
+        free(all);
+    } else
+#endif
+    {
+        char pat[320];
+        WIN32_FIND_DATAA fd;
+        snprintf(pat, sizeof(pat), "%s\\*.ktx2", dir);
+        HANDLE f = FindFirstFileA(pat, &fd);
+        if (f == INVALID_HANDLE_VALUE) return;
+        do hd_add(fd.cFileName); while (FindNextFileA(f, &fd));
+        FindClose(f);
+    }
+    if (hd_n == from) return;
+    if (!hd_ini(dir)) { hd_n = from; return; }
+    snprintf(hd_dir[hd_ndir++], sizeof(hd_dir[0]), "%s", dir);
+    log_msg("textures: %d in %s", hd_n - from, dir);
+}
+static int hd_by_id(const void *a, const void *b) {  // the same texture in two packs: the first folder wins
+    const HdTex *x = a, *y = b;
+    return x->id != y->id ? (x->id < y->id ? -1 : 1) : x->dir != y->dir ? (x->dir < y->dir ? -1 : 1) : 0;
+}
+static int hd_first_of(uint64_t id) {  // place of the first one that is not smaller
+    int a = 0, b = hd_n;
+    while (a < b) { int m = (a + b) / 2; if (hd_list[m].id < id) a = m + 1; else b = m; }
+    return a;
+}
+static int hd_find(uint64_t id) { int i = hd_first_of(id); return i < hd_n && hd_list[i].id == id ? i : -1; }
+static int hd_other_game(const char *s) {  // PPSSPP names the folders after the game: UCES01420 is this one
+    if (strlen(s) != 9 || !_stricmp(s, "UCES01420")) return 0;
+    for (int i = 0; i < 9; i++) if (i < 4 ? s[i] < 'A' || s[i] > 'Z' : s[i] < '0' || s[i] > '9') return 0;
+    return 1;
 }
 static int hd_by_name(const void *a, const void *b) { return _stricmp(a, b); }
 static void hd_folder(const char *dir) {  // the folder itself and those in it, in the order of their names
@@ -219,7 +251,7 @@ static void hd_folder(const char *dir) {  // the folder itself and those in it, 
     HANDLE f = FindFirstFileA(pat, &fd);
     if (f == INVALID_HANDLE_VALUE) return;
     do {
-        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.' || strlen(fd.cFileName) > 63 || n == HD_DIRS) continue;
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.' || strlen(fd.cFileName) > 63 || n == HD_DIRS || hd_other_game(fd.cFileName)) continue;
         strcpy(name[n++], fd.cFileName);
     } while (FindNextFileA(f, &fd));
     FindClose(f);
@@ -252,6 +284,7 @@ static void hd_scan(void) {
 found:
 #endif
     if (hd_n) {
+        qsort(hd_list, (size_t)hd_n, sizeof(HdTex), hd_by_id);
         hd_state = !hd_target ? 3 : !hd_library() ? 2 : 1;
         if (hd_state != 1) {
             log_msg("textures: %s", hd_state == 3 ? "the graphics card does not know BC7" : "the KTX library is missing");
@@ -358,43 +391,51 @@ static void hd_poll(VTex *t) {  // takes over a finished picture
     free(j->data); free(j);
     t->job = NULL;
 }
-// looks for the texture in the packs; px, pitch: as it is in the game's memory. Also called when that memory changed:
-// a picture of 480x272 is declared as 512x512, and what lies behind it changes all the time (title screen), so the
-// picture from the pack stays as long as it is still the same one
+// looks for the texture in the packs; px, pitch: as it is in the game's memory. Returns its place in hd_list or -1
+static int hd_match(const DS *st, const uint8_t *px, int pitch, uint64_t *id) {
+    static const int bits[8] = { 16, 16, 16, 32, 4, 8, 16, 32 };
+    int w = st->tex.w, h = st->tex.h, fmt = st->tex.fmt, lw = 0, lh = 0, i;
+    *id = 0;
+    if (w > 512 || h > 512 || fmt > 7) return -1;
+    while (1 << lw < w) lw++;
+    while (1 << lh < h) lh++;
+    uint32_t pal = (fmt >= 4 ? st->clut_id : 0) ^ (uint32_t)(lh << 8 | lw), v = 0;
+    *id = (uint64_t)pal << 32;
+    i = hd_first_of(*id);
+    if ((i == hd_n || hd_list[i].id >> 32 != pal) && hd_list[0].id >> 32) return -1;  // none with this palette or for all
+    if ((int)st->tex.bufw <= w) v = (uint32_t)xxh64(px, (size_t)bits[fmt] * (st->tex.bufw * (size_t)h + (size_t)w - st->tex.bufw) / 8, 0xBACD7814u);
+    else for (int y = 0; y < h; y++) v = v * 11 ^ (uint32_t)xxh64(px + (size_t)y * (size_t)pitch, (size_t)(bits[fmt] * w / 8), 0xBACD7814u);
+    *id |= v;
+    if ((i = hd_find(*id)) < 0 && (i = hd_find(*id & ~0xFFFFFFFFull)) < 0) i = hd_find(v);
+    return i;
+}
+// Also called when the texture's memory changed: a picture of 480x272 is declared as 512x512, and what lies behind it
+// changes all the time (title screen), so the picture from the pack stays as long as it is still the same one
 static void hd_load(VTex *t, const DS *st, const uint8_t *px, int pitch) {
     if (!g_cfg.texpack) { hd_free(t); return; }
     if (hd_ready != 2) {
         if (!hd_ready) hd_start();
         if (hd_ready != 2) return;  // asked again with the next picture
     }
-    int rows = 0, w = t->w, h = t->h;
-    uint32_t crc = 0;
-    for (int i = 0; i < hd_n; i++) {
-        const HdHead *e = &hd_list[i].h;
-        if (e->fmt != st->tex.fmt || e->pitch != pitch || e->w > w || e->h > h || e->w * 2 <= w || (e->h * 2 <= h && e->h > 8) || e->rows > ((h + 7) & ~7)) continue;
-        if (rows != e->rows) { rows = e->rows; crc = hd_crc(px, (size_t)pitch * (size_t)rows); }
-        if (crc != e->crc) continue;
-        if (e->fmt >= 4 && hd_crc((const uint8_t *)(st->clut32 + st->clut_start), e->fmt == 4 ? 64 : 1024) != e->pal) continue;
-        if (t->hd_id == i + 1 && (t->hd.img || t->job)) return;
-        hd_free(t);
-        t->hd_tried = 1;
-        t->hd_id = i + 1;
-        HdJob *j = calloc(1, sizeof(*j));
-        if (!j) return;
-        snprintf(j->path, sizeof(j->path), "%s\\%s.ktx2", hd_dir[hd_list[i].dir], hd_list[i].name);
-        t->job = j;
-        EnterCriticalSection(&hd_cs);
-        if (hd_last) hd_last->next = j; else hd_first = j;
-        hd_last = j;
-        LeaveCriticalSection(&hd_cs);
-        SetEvent(hd_wake);
-        return;
-    }
+    uint64_t id = 0;
+    int i = hd_n ? hd_match(st, px, pitch, &id) : -1;
+    if (i >= 0 && t->hd_id == i + 1 && (t->hd.img || t->job)) return;
     hd_free(t);
     t->hd_tried = 1;
-    if (g_debug)
-        log_msg("hdk: none for %08x-%08x, format %d, %dx%d, pitch %d", hd_crc(px, (size_t)pitch * (size_t)h),
-                st->tex.fmt == 4 || st->tex.fmt == 5 ? hd_crc((const uint8_t *)(st->clut32 + st->clut_start), st->tex.fmt == 4 ? 64 : 1024) : 0, st->tex.fmt, w, h, pitch);
+    if (i < 0) {
+        if (g_debug && hd_n) log_msg("hdk: none for 00000000%016llx, format %d, %dx%d, pitch %d", (unsigned long long)id, st->tex.fmt, st->tex.w, st->tex.h, pitch);
+        return;
+    }
+    t->hd_id = i + 1;
+    HdJob *j = calloc(1, sizeof(*j));
+    if (!j) return;
+    snprintf(j->path, sizeof(j->path), "%s\\%08x%016llx.ktx2", hd_dir[hd_list[i].dir], hd_list[i].addr, (unsigned long long)hd_list[i].id);
+    t->job = j;
+    EnterCriticalSection(&hd_cs);
+    if (hd_last) hd_last->next = j; else hd_first = j;
+    hd_last = j;
+    LeaveCriticalSection(&hd_cs);
+    SetEvent(hd_wake);
 }
 #ifndef __ANDROID__
 void gpu_texpack_folder(void) {  // another folder was chosen

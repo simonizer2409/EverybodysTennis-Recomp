@@ -143,7 +143,7 @@ class LauncherVm(app: Application) : AndroidViewModel(app) {
         val c = getApplication<Application>()
         val p = TexturePacks(c, u)
         val n = p.count
-        if (n == 0) return@job tr("In diesem Ordner ist kein Texturpaket (es fehlt die Datei index.hd2).", "There is no texture pack in this folder (the file index.hd2 is missing).")
+        if (n == 0) return@job tr("In diesem Ordner ist kein passendes Texturpaket (KTX2-Bilder im PPSSPP-Format).", "There is no fitting texture pack in this folder (KTX2 pictures in the PPSSPP format).")
         val old = texUri()
         c.contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         if (old != null && old != u) try { c.contentResolver.releasePersistableUriPermission(old, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }

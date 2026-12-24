@@ -272,6 +272,8 @@ static void transform(const RawVtx *in, const VtxFmt *f, Vtx *o) {
 
 // ---------------------------------------------------------------- textures
 
+#include "xxhash.inc"
+
 typedef struct {
     uint32_t addr, bufw;
     int w, h, fmt, swz;
@@ -303,6 +305,7 @@ typedef struct {
     int wrap_u, wrap_v, linear;
     uint32_t clut_shift, clut_mask, clut_start;
     const uint32_t *clut32;      // CLUT converted to RGBA8888 (snapshot in the pool)
+    uint32_t clut_id;            // its checksum in the names of texture packs (texpack.inc)
 } DS;
 static DS g_ds;
 static _Thread_local const DS *S = &g_ds;
@@ -312,6 +315,7 @@ static _Thread_local const DS *S = &g_ds;
 static uint32_t g_clut_pool[CLUT_POOL][512];
 static int g_clut_pool_n;
 static uint32_t g_clut_last_gen = 0xFFFFFFFFu, g_clut_last_fmt = 0xFFFFFFFFu;
+static uint32_t g_clut_bytes, g_clut_id_gen = 0xFFFFFFFFu, g_clut_id_cf;  // loaded last; what clut_id was made for
 static void render_flush_queue(void);
 static int g_ncmds;  // queued primitives (see the deferred drawing section)
 static uint32_t g_pending_lo = 0xFFFFFFFFu, g_pending_hi;  // VRAM range written by queued primitives
@@ -457,6 +461,13 @@ static void setup_texture(void) {
             g_ds.clut32 = t;
             g_clut_last_gen = g_clut_gen;
             g_clut_last_fmt = cf & 3;
+        }
+        if (g_clut_id_gen != g_clut_gen || g_clut_id_cf != cf) {  // as PPSSPP: what was loaded, and the command CLUTFORMAT
+            uint32_t n = g_clut_bytes + g_ds.clut_start * ((cf & 3) == 3 ? 4 : 2);
+            if (n > sizeof(g_clut)) n = sizeof(g_clut);
+            g_ds.clut_id = xxh32((const uint8_t *)g_clut, n, 0xC0108888u) ^ (0xC5000000u | (cf & 0xFFFFFF));
+            g_clut_id_gen = g_clut_gen;
+            g_clut_id_cf = cf;
         }
     }
 }
@@ -1296,7 +1307,7 @@ static void load_clut(uint32_t data) {
     uint32_t addr = (R(GE_CLUTADDR) & 0xFFFFF0) | ((R(GE_CLUTADDRUPPER) << 8) & 0x0F000000);
     uint32_t bytes = (data & 0x3F) * 32;
     if (bytes > sizeof(g_clut)) bytes = sizeof(g_clut);
-    if (addr) memcpy(g_clut, ADDR(addr), bytes);
+    if (addr) { memcpy(g_clut, ADDR(addr), bytes); g_clut_bytes = bytes; }
     g_clut_gen++;
 }
 

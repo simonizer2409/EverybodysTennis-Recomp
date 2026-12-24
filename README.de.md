@@ -56,7 +56,7 @@ bleiben erhalten.
 Ohne Fenster (z. B. für Skripte):
 
 ```powershell
-EverybodysTennisRecomp-Setup-0.8.exe /S /iso="D:\Spiele\Everybodys Tennis.iso" /lang=de
+EverybodysTennisRecomp-Setup-0.8.1.exe /S /iso="D:\Spiele\Everybodys Tennis.iso" /lang=de
 ```
 
 Weitere Schalter: `/ps2iso=<Abbild>` (PS2-Disc, für Jun), `/target=windows|android|both`, `/apkdir=<Ordner>` (Android-App), `/dir=<Ordner>`, `/nodesktop`, `/nostartmenu`, `/importsave` (PPSSPP-Spielstand übernehmen).
@@ -133,14 +133,16 @@ Die Einstellungen stehen in `tennis.ini` im Installationsordner.
 
 Das Spiel kann seine Texturen durch feinere ersetzen. **Es ist kein Paket enthalten**, denn hochgerechnete Texturen sind Bilder aus dem Spiel.
 
-- Ein Paket ist ein Ordner mit KTX2-Bildern (UASTC) und einer `index.hd2`. Mehrere Pakete kommen in eigene Unterordner; haben zwei
-  dieselbe Textur, gilt der nach Namen erste Ordner. Der Aufbau der `index.hd2` steht in `runtime/texpack.inc`.
+- Das Format ist das von PPSSPP: ein Ordner `UCES01420` mit KTX2-Bildern (UASTC, Namen mit `xxh64` und
+  `ignoreAddress = true`). PNG und andere Bildformate werden nicht gelesen. Mehrere Pakete kommen in eigene Unterordner;
+  haben zwei dieselbe Textur, gilt der nach Namen erste Ordner.
 - **Windows:** Pakete nach `textures\` im Installationsordner legen oder einen beliebigen anderen Ordner wählen:
   *Einstellungen → Bild → Ordner für Texturpakete*. Die Taste Entf stellt `textures` wieder ein.
 - **Android:** Das Paket auf das Handy oder die SD-Karte kopieren und den Ordner in der App wählen: *Einstellungen → Texturpaket →
   Ordner auswählen*. Die App liest ihn nur, kopiert wird nichts. Die oberste Ebene des Speichers und den Ordner *Download* selbst
   lässt Android nicht auswählen, nimm also einen Ordner darin.
-- Pakete für PPSSPP nutzen dieselben Bilder, haben aber keine `index.hd2` und laufen deshalb nicht ohne Weiteres.
+- Du kannst auch den Ordner `PSP\TEXTURES` von PPSSPP selbst wählen. Dann nutzen beide Programme dieselben Dateien.
+- Die Namen von Juns Texturen entstehen genauso. PPSSPP kennt sie nicht und lässt sie unbeachtet.
 - An und aus: Schalter *Texturpaket* (Windows: gilt sofort; Android: beim nächsten Start des Spiels). Wurde ein Paket erst bei laufendem Spiel kopiert, sucht der Schalter neu.
 - Beim Deinstallieren bleibt der Ordner `textures` liegen.
 

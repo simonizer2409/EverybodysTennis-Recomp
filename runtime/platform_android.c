@@ -198,6 +198,19 @@ int platform_pack_open(int folder, const char *name) {
     (*e)->PopLocalFrame(e, NULL);
     return fd;
 }
+char *platform_pack_names(int folder) {
+    JNIEnv *e = java_env();
+    if (!e || (*e)->PushLocalFrame(e, 8)) return NULL;
+    jmethodID m = (*e)->GetMethodID(e, (*e)->GetObjectClass(e, g_host), "packNames", "(I)Ljava/lang/String;");
+    jstring s = m ? (*e)->CallObjectMethod(e, g_host, m, folder) : NULL;
+    char *r = NULL;
+    if (!java_failed(e) && s) {
+        const char *c = (*e)->GetStringUTFChars(e, s, NULL);
+        if (c) { r = strdup(c); (*e)->ReleaseStringUTFChars(e, s, c); }
+    }
+    (*e)->PopLocalFrame(e, NULL);
+    return r;
+}
 void platform_fatal(const char *text) {
     pthread_mutex_lock(&g_one);
     g_call_text = text;

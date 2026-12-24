@@ -124,8 +124,8 @@ static const wchar_t *item_help(int it) {
         return TR(L"Zeigt feinere Texturen aus dem Ordner, der darunter steht. Gilt sofort. Es ist kein Paket enthalten, du brauchst ein eigenes. Nur mit der Grafikkarte.",
                   L"Shows finer textures from the folder given below. Takes effect at once. No pack is included, you need your own. Graphics card only.");
     case MI_TEXDIR:
-        return TR(L"Wähle den Ordner mit deinen Texturpaketen: ein Paket selbst (darin liegt index.hd2) oder den Ordner darüber mit mehreren Paketen. Gilt sofort. Entf stellt „textures“ neben dem Spiel wieder ein.",
-                  L"Choose the folder with your texture packs: a pack itself (index.hd2 is in it) or the folder above it with several packs. Takes effect at once. Del goes back to “textures” next to the game.");
+        return TR(L"Wähle den Ordner mit deinen Texturpaketen: ein Paket im PPSSPP-Format (UCES01420) oder den Ordner darüber mit mehreren Paketen, auch PSP\\TEXTURES von PPSSPP. Gilt sofort. Entf stellt „textures“ neben dem Spiel wieder ein.",
+                  L"Choose the folder with your texture packs: a pack in the PPSSPP format (UCES01420) or the folder above it with several packs, also PPSSPP's PSP\\TEXTURES. Takes effect at once. Del goes back to “textures” next to the game.");
     case MI_VOL: return TR(L"Lautstärke für alles.", L"Volume of everything.");
     case MI_MUSIC: return TR(L"Lautstärke von Musik, Sprache und Videos.", L"Volume of music, voices and videos.");
     case MI_SFX: return TR(L"Lautstärke der Geräusche, zum Beispiel Ballschläge.", L"Volume of sound effects such as ball hits.");
