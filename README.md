@@ -54,7 +54,7 @@ saves and settings are kept.
 The setup can also run silently:
 
 ```powershell
-EverybodysTennisRecomp-Setup-0.8.1.exe /S /iso="D:\Games\Everybodys Tennis.iso" /lang=en
+EverybodysTennisRecomp-Setup-0.8.2.exe /S /iso="D:\Games\Everybodys Tennis.iso" /lang=en
 ```
 
 Options: `/ps2iso=<image>` (PS2 disc, for Jun), `/target=windows|android|both`, `/apkdir=<folder>` (Android app), `/dir=<folder>`, `/nodesktop`, `/nostartmenu`, `/importsave` (import the PPSSPP save).
@@ -129,7 +129,14 @@ Settings are stored in `tennis.ini` in the install folder.
 
 ## Texture packs
 
-The game can replace its textures with finer ones. **No pack is included**, because upscaled textures are pictures from the game.
+The game can replace its textures with finer ones. No pack is included in the setup, but there is a finished one:
+**[Everybody's Tennis HD Textures](https://github.com/simonizer2409/EverybodysTennis-texture-pack)**, with redesigned courts and outfits, 4x the original size, also for Jun and PPSSPP.
+
+Same moment at 4x resolution, left without and right with this pack:
+
+![Wooden court (Laguna Beach): original on the left, HD on the right](https://raw.githubusercontent.com/simonizer2409/EverybodysTennis-texture-pack/main/docs/bilder/holzplatz.jpg)
+![Grass court (Tianlongshan): original on the left, HD on the right](https://raw.githubusercontent.com/simonizer2409/EverybodysTennis-texture-pack/main/docs/bilder/rasenplatz.jpg)
+![Emily's introduction: original on the left, HD on the right](https://raw.githubusercontent.com/simonizer2409/EverybodysTennis-texture-pack/main/docs/bilder/figur.jpg)
 
 - The format is the one of PPSSPP: a folder `UCES01420` with KTX2 pictures (UASTC, names made with `xxh64` and
   `ignoreAddress = true`). Pictures in PNG or other formats are not read. Several packs go into subfolders of their own;
@@ -144,7 +151,7 @@ The game can replace its textures with finer ones. **No pack is included**, beca
 - On and off: the switch *Texture pack* (Windows: takes effect at once; Android: with the next start of the game). If a pack was copied while the game was running, the switch searches again.
 - Uninstalling leaves the folder `textures` in place.
 
-> **Please do not share or upload** packs made from the game's textures.
+> **Please do not share or upload** packs of your own made from the game's textures.
 
 ## Two players on one PC
 
@@ -245,7 +252,7 @@ Building the release setup (needs a finished build and a toolchain that also con
 `python\`):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Version 0.8.1
+powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Version 0.8.2
 ```
 
 Building the release setup additionally needs (for Android) JDK 17, the Android SDK with NDK, and the FFmpeg 8.1 Android jars of
@@ -256,7 +263,7 @@ Building the release setup additionally needs (for Android) JDK 17, the Android 
 powershell -ExecutionPolicy Bypass -File android\native\build.ps1
 ```
 
-`release.ps1` writes `dist\EverybodysTennisRecomp-Setup-0.8.1.exe` and `dist\SHA256SUMS.txt`. The setup contains
+`release.ps1` writes `dist\EverybodysTennisRecomp-Setup-0.8.2.exe` and `dist\SHA256SUMS.txt`. The setup contains
 the prebuilt runtime, the recompiler, a trimmed compiler and Python – but no game code or data. The
 folders `game\`, `generated\`, `bin\` and `build\` contain material derived from the game and must never
 be published.

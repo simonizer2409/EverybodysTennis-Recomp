@@ -14,7 +14,7 @@
 # toolchain on PATH (the same one CMake uses; it also contains CPython 3.12 under python\). For Android: JDK 17,
 # Android SDK + NDK and a finished android\native\build.ps1. For texture packs: KTX-Software (ktx.dll), installed;
 # its Android library is part of android\native\build.ps1.
-param([string]$Version = "0.8.1", [string]$Toolchain = "")
+param([string]$Version = "0.8.2", [string]$Toolchain = "")
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root

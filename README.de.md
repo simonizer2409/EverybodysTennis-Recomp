@@ -56,7 +56,7 @@ bleiben erhalten.
 Ohne Fenster (z. B. für Skripte):
 
 ```powershell
-EverybodysTennisRecomp-Setup-0.8.1.exe /S /iso="D:\Spiele\Everybodys Tennis.iso" /lang=de
+EverybodysTennisRecomp-Setup-0.8.2.exe /S /iso="D:\Spiele\Everybodys Tennis.iso" /lang=de
 ```
 
 Weitere Schalter: `/ps2iso=<Abbild>` (PS2-Disc, für Jun), `/target=windows|android|both`, `/apkdir=<Ordner>` (Android-App), `/dir=<Ordner>`, `/nodesktop`, `/nostartmenu`, `/importsave` (PPSSPP-Spielstand übernehmen).
@@ -131,7 +131,14 @@ Die Einstellungen stehen in `tennis.ini` im Installationsordner.
 
 ## Texturpakete
 
-Das Spiel kann seine Texturen durch feinere ersetzen. **Es ist kein Paket enthalten**, denn hochgerechnete Texturen sind Bilder aus dem Spiel.
+Das Spiel kann seine Texturen durch feinere ersetzen. Im Setup ist kein Paket enthalten, es gibt aber ein fertiges:
+**[Everybody's Tennis HD-Texturen](https://github.com/simonizer2409/EverybodysTennis-texture-pack)**, mit neu gestalteten Plätzen und Outfits, 4-fache Originalgröße, auch für Jun und PPSSPP.
+
+Derselbe Moment bei 4-facher Auflösung, links ohne und rechts mit diesem Paket:
+
+![Holzplatz (Laguna Beach): links Original, rechts HD](https://raw.githubusercontent.com/simonizer2409/EverybodysTennis-texture-pack/main/docs/bilder/holzplatz.jpg)
+![Rasenplatz (Tianlongshan): links Original, rechts HD](https://raw.githubusercontent.com/simonizer2409/EverybodysTennis-texture-pack/main/docs/bilder/rasenplatz.jpg)
+![Emilys Vorstellung: links Original, rechts HD](https://raw.githubusercontent.com/simonizer2409/EverybodysTennis-texture-pack/main/docs/bilder/figur.jpg)
 
 - Das Format ist das von PPSSPP: ein Ordner `UCES01420` mit KTX2-Bildern (UASTC, Namen mit `xxh64` und
   `ignoreAddress = true`). PNG und andere Bildformate werden nicht gelesen. Mehrere Pakete kommen in eigene Unterordner;
@@ -146,7 +153,7 @@ Das Spiel kann seine Texturen durch feinere ersetzen. **Es ist kein Paket enthal
 - An und aus: Schalter *Texturpaket* (Windows: gilt sofort; Android: beim nächsten Start des Spiels). Wurde ein Paket erst bei laufendem Spiel kopiert, sucht der Schalter neu.
 - Beim Deinstallieren bleibt der Ordner `textures` liegen.
 
-> Pakete aus Texturen des Spiels **bitte nicht weitergeben oder hochladen.**
+> Eigene Pakete aus Texturen des Spiels **bitte nicht weitergeben oder hochladen.**
 
 ## Zu zweit an einem PC
 
