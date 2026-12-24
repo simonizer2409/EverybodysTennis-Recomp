@@ -54,7 +54,7 @@ saves and settings are kept.
 The setup can also run silently:
 
 ```powershell
-EverybodysTennisRecomp-Setup-0.7.exe /S /iso="D:\Games\Everybodys Tennis.iso" /lang=en
+EverybodysTennisRecomp-Setup-0.8.exe /S /iso="D:\Games\Everybodys Tennis.iso" /lang=en
 ```
 
 Options: `/ps2iso=<image>` (PS2 disc, for Jun), `/target=windows|android|both`, `/apkdir=<folder>` (Android app), `/dir=<folder>`, `/nodesktop`, `/nostartmenu`, `/importsave` (import the PPSSPP save).
@@ -114,6 +114,7 @@ controller all work.
 | Generated pictures | Computes pictures in between (2x, 4x or 8x) up to a target of 60, 120, 240 pictures per second or no limit. Needs your own `Lossless.dll` (the program Lossless Scaling); it is not included. The first start takes a few seconds longer. On Android, choose the file in the settings of the app |
 | Colour (tab) | Brightness, contrast, saturation, glow; HDR output for HDR screens (graphics card only; on Android the screen needs HDR10) |
 | Smooth 2D pictures | Smoother edges for menu pictures, from 2x resolution (graphics card only) |
+| Texture pack, folder for texture packs | Finer textures from your own pack on or off, and the folder they are in (graphics card only; see below) |
 | Sharp text | Sharper edges for the game's text, from 2x resolution (graphics card only) |
 | VSync | Waits for the screen with every picture (graphics card only) |
 | Lower when behind | Shows every second picture when the PC cannot keep up |
@@ -125,6 +126,23 @@ controller all work.
 | Key bindings | Remap every PSP button |
 
 Settings are stored in `tennis.ini` in the install folder.
+
+## Texture packs
+
+The game can replace its textures with finer ones. **No pack is included**, because upscaled textures are pictures from the game.
+
+- A pack is a folder with KTX2 pictures (UASTC) and an `index.hd2`. Several packs go into subfolders of their own; if two have
+  the same texture, the first folder by name wins. The layout of `index.hd2` is described in `runtime/texpack.inc`.
+- **Windows:** put packs into `textures\` in the install folder, or choose any other folder: *Settings → Video → Folder for
+  texture packs*. The Del key goes back to `textures`.
+- **Android:** copy the pack to the phone or SD card and choose its folder in the app: *Settings → Texture pack → Choose folder*.
+  The app only reads it, nothing is copied. Android does not allow choosing the top level of the storage or the folder
+  *Download* itself, so use a folder inside.
+- Packs for PPSSPP use the same pictures but have no `index.hd2`, so they do not work as they are.
+- On and off: the switch *Texture pack* (Windows: takes effect at once; Android: with the next start of the game). If a pack was copied while the game was running, the switch searches again.
+- Uninstalling leaves the folder `textures` in place.
+
+> **Please do not share or upload** packs made from the game's textures.
 
 ## Two players on one PC
 
@@ -225,17 +243,18 @@ Building the release setup (needs a finished build and a toolchain that also con
 `python\`):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Version 0.7
+powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Version 0.8
 ```
 
 Building the release setup additionally needs (for Android) JDK 17, the Android SDK with NDK, and the FFmpeg 8.1 Android jars of
-[bytedeco](https://github.com/bytedeco/javacpp-presets) in `download\ffmpeg-android\`. Build the native part before `release.ps1`:
+[bytedeco](https://github.com/bytedeco/javacpp-presets) in `download\ffmpeg-android\`, and `KTX-Software-4.4.2-Android.zip` of
+[KTX-Software](https://github.com/KhronosGroup/KTX-Software/releases) unpacked in `download\ktx-android\`. Build the native part before `release.ps1`:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File android\native\build.ps1
 ```
 
-`release.ps1` writes `dist\EverybodysTennisRecomp-Setup-0.7.exe` and `dist\SHA256SUMS.txt`. The setup contains
+`release.ps1` writes `dist\EverybodysTennisRecomp-Setup-0.8.exe` and `dist\SHA256SUMS.txt`. The setup contains
 the prebuilt runtime, the recompiler, a trimmed compiler and Python – but no game code or data. The
 folders `game\`, `generated\`, `bin\` and `build\` contain material derived from the game and must never
 be published.

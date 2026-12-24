@@ -1352,6 +1352,7 @@ typedef struct { uint32_t tw, th, fmt, hash; int32_t u, v, w, h, costume; uint32
 typedef struct { PicH h; uint32_t addr; } Pic;
 #define PIC_BASE 0x0B790000u  // below ICON2_BASE
 #define PIC_END  0x0B7E0000u
+#define NAME_BASE 0x0B788000u  // the select's names with hers (name_sheet), 32 KB below PIC_BASE
 static Pic g_pic[16];
 static int g_npic, g_pic_costume = -2;
 static void pics_load(void) {
@@ -1693,7 +1694,8 @@ static void sel_draw(uint32_t data, float dx, float dy, int icon, float du) {
 // a 2D primitive of the select on the PS2 page: 1 = handled
 // Her name for the select's panel: the game's names are pictures, one under the other (128x512, 4 bit,
 // swizzled, 20 rows each: Emily, Hugo, ... Amorette at 100). There is no J: it is Lani's L mirrored, then
-// Hugo's u and Lani's n, written into an empty row (320)
+// Hugo's u and Lani's n, written into an empty row (320) of a copy: the game's own picture stays as it is, so that
+// a texture pack still knows it
 #define NAME_ROW 320
 static int atlas_px(uint32_t a, int x, int y) {
     uint32_t o = a + (uint32_t)((y >> 3) * 4 + (x >> 5)) * 128 + (y & 7) * 16 + ((x >> 1) & 15);
@@ -1724,8 +1726,6 @@ static void atlas_glyph(uint32_t a, int sx0, int sx1, int sy, int *at, int mirro
     *at += f1 - f0 + 3;
 }
 static int name_atlas(uint32_t a) {
-    if (!guest_ok(a) || !guest_ok(a + 128 * 512 / 2 - 1)) return 0;
-    if (atlas_px(a, 127, NAME_ROW + 19) == 9) return 1;  // done (a mark in the corner, outside the drawn part)
     for (int y = NAME_ROW; y < NAME_ROW + 20; y++)
         for (int x = 0; x < 64; x++) if (atlas_px(a, x, y) != 3) return 0;  // not empty: another picture
     int at = 5;
@@ -1760,7 +1760,17 @@ static int name_atlas(uint32_t a) {
     atlas_set(a, 127, NAME_ROW + 19, 9);
     log_msg("ps2sel: name written");
     return 1;
-}static int sel_sprite(uint32_t data) {
+}
+static int name_sheet(uint32_t ta) {  // the copy with her name in it; 0: ta is another picture
+    static int ok;
+    if (!guest_ok(ta) || !guest_ok(ta + 128 * 512 / 2 - 1)) return 0;
+    if (memcmp(ADDR(NAME_BASE), ADDR(ta), 160 * 64)) {  // new or another one (the first eight names are never changed)
+        memcpy(ADDR(NAME_BASE), ADDR(ta), 128 * 512 / 2);
+        ok = name_atlas(NAME_BASE);
+    }
+    return ok;
+}
+static int sel_sprite(uint32_t data) {
     uint32_t *R = g_ge.regs;
     if (((data >> 16) & 7) != 6 || !(R[GE_TEXTUREMAPENABLE] & 1)) return 0;
     float x, y, u, v;
@@ -1769,10 +1779,14 @@ static int name_atlas(uint32_t a) {
     // the panel's name (Amorette's row)
     if (tw == 128 && th == 512 && (R[GE_TEXFORMAT] & 7) == 4 && fabsf(v - 101) < 2) {
         uint32_t ta = (R[GE_TEXADDR0] & 0xFFFFF0) | (R[GE_TEXBUFWIDTH0] << 8 & 0x0F000000);
-        if (!name_atlas(ta)) return 0;
+        if (!name_sheet(ta)) return 0;
+        uint32_t ka = R[GE_TEXADDR0], kb = R[GE_TEXBUFWIDTH0];
+        R[GE_TEXADDR0] = NAME_BASE & 0xFFFFF0;
+        R[GE_TEXBUFWIDTH0] = (NAME_BASE >> 8 & 0x0F0000) | (kb & 0xFFFF);
         g_hdv = NAME_ROW - 100;
         sel_draw(data, 0, 0, 0, 0);
         g_hdv = 0;
+        R[GE_TEXADDR0] = ka; R[GE_TEXBUFWIDTH0] = kb;
         return 1;
     }
     // the locker: her avatar in place of the first costume's picture

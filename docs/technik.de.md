@@ -192,6 +192,15 @@ werden angenähert. Wo zwei Bilder aneinanderstoßen, kann die Filterung bei hö
 Linien erzeugen, etwa im Hintergrund des Startbildschirms. Liest das Spiel einen Bildpuffer mit dem
 Prozessor aus, ohne ihn zu kopieren, sieht es einen veralteten Stand. In den Tests ist das nicht vorgekommen.
 
+### Texturpakete
+
+`runtime/texpack.inc` ersetzt Texturen durch KTX2-Bilder aus `textures` oder dem gewählten Ordner. Erkannt werden sie an der CRC32 der Pixel im
+Spielspeicher und der Palette. Drei Nebenthreads lesen und entpacken nach BC7 oder, wo die Grafik das nicht kann (Handys), nach ASTC 4x4 (`ktx.dll`, `libktx.so`), bis dahin zeigt das Spiel das Original.
+Höchstens 768 MB Grafikspeicher, danach fliegt das am längsten nicht benutzte Bild raus. `--debug` schreibt jedes geladene Bild ins Log.
+Unter Android wählt man den Ordner über den Dateidialog des Systems (Storage Access Framework). `TexturePacks.kt` öffnet die Dateien
+und gibt der Laufzeit nur die Dateinummern (`platform_packs`, `platform_pack_open` in `platform_android.c`). Diese Aufrufe laufen nur in
+den Nebenthreads, denn die Threads des Spiels sind Fibers und dürfen Java nicht aufrufen.
+
 ### Software-Renderer
 
 Für jeden Bild- und Tiefenpuffer gibt es einen N-mal größeren Schattenpuffer im Arbeitsspeicher. Nach
@@ -284,6 +293,7 @@ tools/iso.py          ISO9660 auflisten/extrahieren
 tools/recomp.py       Loader, Relocation, Funktions-/Sprungtabellen-Erkennung, MIPS → C
 tools/nid_from_ppsspp.py  Namen der Systemfunktionen aus der lokalen PPSSPP-Installation (optional)
 tools/release.ps1     baut das Release-Setup
+tools/textures/collect.py  alle Texturen der eigenen PSP-Disc als PNG samt Liste mit Prüfsummen (nicht im Setup)
 installer/            Setup: disc.c (ISO, PARAM.SFO, EBOOT-Entschlüsselung), setup.c (Assistent, Deinstallation), pack.c, payload.c
 generated/            erzeugter C-Code (nicht von Hand ändern) + image.bin
 runtime/              Laufzeit: core, kernel, mem, io, savedata, ge+render (+ render_vk.inc, framegen.inc), vfpu, font, gfx, misc, platform_win

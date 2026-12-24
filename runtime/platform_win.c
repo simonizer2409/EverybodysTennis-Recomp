@@ -8,6 +8,7 @@
 #include <objbase.h>
 #include <gdiplus.h>
 #include <commdlg.h>
+#include <shobjidl.h>
 #include <mmsystem.h>
 #include "hle.h"
 #include "log.h"
@@ -119,6 +120,8 @@ void settings_load(void) {
     if (g_cfg.framegen) timeBeginPeriod(1);
     GetPrivateProfileStringA("framegen", "dll", "", g_cfg.fg_dll, sizeof(g_cfg.fg_dll), g_ini);
     g_cfg.up2d = GetPrivateProfileIntA("video", "upscale2d", 1, g_ini) != 0;
+    g_cfg.texpack = GetPrivateProfileIntA("video", "texturepack", 1, g_ini) != 0;
+    GetPrivateProfileStringA("video", "texturefolder", "", g_cfg.tex_dir, sizeof(g_cfg.tex_dir), g_ini);
     g_cfg.hdr = GetPrivateProfileIntA("color", "hdr", 0, g_ini) != 0;
     g_cfg.hdr_white = clampv((int)GetPrivateProfileIntA("color", "white", 0, g_ini), 0, 400);
     if (g_cfg.hdr_white && g_cfg.hdr_white < 80) g_cfg.hdr_white = 80;
@@ -190,6 +193,8 @@ void settings_save(void) {
     wr_int("framegen", "limit", g_cfg.fg_limit);
     if (g_cfg.fg_dll[0]) WritePrivateProfileStringA("framegen", "dll", g_cfg.fg_dll, g_ini);
     wr_int("video", "upscale2d", g_cfg.up2d);
+    wr_int("video", "texturepack", g_cfg.texpack);
+    WritePrivateProfileStringA("video", "texturefolder", g_cfg.tex_dir[0] ? g_cfg.tex_dir : NULL, g_ini);
     wr_int("color", "hdr", g_cfg.hdr);
     wr_int("color", "white", g_cfg.hdr_white);
     wr_int("color", "hdrcolours", g_cfg.hdr_gamut);
@@ -276,7 +281,7 @@ static void update_title(void) {
 // ---------------------------------------------------------------- menu
 
 enum { MI_RESUME, MI_VERSUS, MI_RENDERER, MI_RES, MI_FILTER, MI_SCALING, MI_ASPECT, MI_SIZE, MI_FULL, MI_FPS, MI_VOL, MI_MUSIC, MI_SFX,
-       MI_LANG, MI_GAMELANG, MI_KEYS, MI_SETTINGS, MI_KEYRESET, MI_VSYNC, MI_LOWER, MI_FASTLOAD, MI_SHARP, MI_MSAA, MI_FXAA, MI_ANISO, MI_DEV, MI_PLAYER, MI_FRAMEGEN, MI_FGLIMIT, MI_FGDLL, MI_UP2D, MI_HDR, MI_HDRWHITE, MI_HDRGAMUT, MI_HDRBOOST, MI_BRIGHT, MI_CONTRAST, MI_SATUR, MI_BLOOM, MI_COLRESET, MI_QUIT, MI_COUNT };
+       MI_LANG, MI_GAMELANG, MI_KEYS, MI_SETTINGS, MI_KEYRESET, MI_TEXDIR, MI_VSYNC, MI_LOWER, MI_FASTLOAD, MI_SHARP, MI_MSAA, MI_FXAA, MI_ANISO, MI_DEV, MI_PLAYER, MI_FRAMEGEN, MI_FGLIMIT, MI_FGDLL, MI_UP2D, MI_TEXPACK, MI_HDR, MI_HDRWHITE, MI_HDRGAMUT, MI_HDRBOOST, MI_BRIGHT, MI_CONTRAST, MI_SATUR, MI_BLOOM, MI_COLRESET, MI_QUIT, MI_COUNT };
 static int g_menu_sel, g_menu_page;  // pages: see menu.inc
 static int g_capture = -1;                         // key page: button waiting for a key press
 static int g_input_block;                          // after closing: ignore input until everything is released
@@ -473,6 +478,23 @@ static void item_text(int i, wchar_t *l, wchar_t *v, int n) {
     }
     case MI_FGDLL: wcsncpy(l, TR(L"Lossless.dll auswählen …", L"Choose Lossless.dll …"), n); break;
     case MI_UP2D: wcsncpy(l, TR(L"2D-Grafiken glätten", L"Smooth 2D pictures"), n); wcsncpy(v, g_cfg.up2d ? on : off, n); break;
+    case MI_TEXPACK: {
+        int st = gpu_texpack_state(0);
+        wcsncpy(l, TR(L"Texturpaket", L"Texture pack"), n);
+        wcsncpy(v, !g_gpu ? TR(L"Nur mit Grafikkarte", L"Graphics card only") : !st ? TR(L"Kein Paket gefunden", L"No pack found") :
+                   st == 2 ? TR(L"ktx.dll fehlt", L"ktx.dll missing") : st == 3 ? TR(L"Grafikkarte kann kein BC7", L"Graphics card lacks BC7") :
+                   g_cfg.texpack ? on : off, n);
+        break;
+    }
+    case MI_TEXDIR: {
+        wcsncpy(l, TR(L"Ordner für Texturpakete …", L"Folder for texture packs …"), n);
+        if (!g_cfg.tex_dir[0]) { wcsncpy(v, TR(L"textures neben dem Spiel", L"textures next to the game"), n); break; }
+        wchar_t w[260] = L"";
+        MultiByteToWideChar(CP_ACP, 0, g_cfg.tex_dir, -1, w, 260);
+        size_t len = wcslen(w);  // the end of a long path says more than its beginning
+        if (len > 34) swprintf(v, n, L"…%ls", w + len - 33); else wcsncpy(v, w, n);
+        break;
+    }
     case MI_HDR: {
         wcsncpy(l, TR(L"HDR-Ausgabe", L"HDR output"), n);
         int st = gpu_hdr_state();

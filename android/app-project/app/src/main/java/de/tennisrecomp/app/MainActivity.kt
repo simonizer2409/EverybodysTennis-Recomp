@@ -46,6 +46,7 @@ class MainActivity : ComponentActivity() {
     private fun startGame(args: String) {
         val i = Intent(this, GameActivity::class.java).putExtra("args", args)
         vm.isoUri()?.let { i.putExtra("iso", it.toString()); i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        vm.texUri()?.let { i.putExtra("textures", it.toString()); i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         startActivity(i)
     }
 }

@@ -56,6 +56,8 @@ DWORD WaitForMultipleObjects(DWORD n, const HANDLE *h, int all, DWORD ms);
 #define GetCurrentThread() ((HANDLE)0)
 #define THREAD_PRIORITY_TIME_CRITICAL 15
 #define THREAD_PRIORITY_ABOVE_NORMAL 1
+#define THREAD_PRIORITY_BELOW_NORMAL -1
+#define CloseHandle(h) ((void)(h))
 void GetSystemInfo(SYSTEM_INFO *si);
 typedef struct { void *m; } CRITICAL_SECTION;
 void InitializeCriticalSection(CRITICAL_SECTION *c);

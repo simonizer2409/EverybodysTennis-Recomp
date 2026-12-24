@@ -43,7 +43,8 @@ static LONG64 fill(ACh *c) { return c->wr - c->rd; }
 
 // sound that came too late, written every 5 seconds: "late from the game" means the game did not deliver in time
 // (for example while it waited for the memory card), "gaps on the phone" means the phone ran out of sound to play
-static uint32_t g_late, g_late_frames;
+static uint32_t g_late, g_late_frames, g_dry, g_loud;   // g_dry: the device had played everything (Windows), g_loud: samples the limiter had to turn down
+extern uint32_t g_sas_clip, g_sas_peak, g_sas_cut;
 #ifdef __ANDROID__
 static AAudioStream *g_wo;
 #endif
@@ -58,10 +59,47 @@ static void late_log(void) {
 #endif
     if (last) log_msg("sound: %u times late from the game (%.0f ms missing), %d gaps on the phone; buffer %d of %d, burst %d",
                       g_late, g_late_frames / 44.1, xr - xr0, size, cap, burst);
+    if (last) log_msg("sound: device ran dry %u times; effects: peak %u, %u samples too loud, %u voices cut short; mix: %u samples too loud",
+                      g_dry, g_sas_peak, g_sas_clip, g_sas_cut, g_loud);
+    g_dry = g_sas_peak = g_sas_clip = g_sas_cut = g_loud = 0;
     xr0 = xr; g_late = g_late_frames = 0; last = now;
 }
 
-static void mix_into(int16_t *out, int frames) {
+// Limiter instead of clipping: when music, crowd, voices and hits add up to more than 16 bits, the whole sound is turned
+// down smoothly around the peak and comes back within about 100 ms. Cutting the peaks off (or bending them) sounds scratchy.
+// Looks LIM_AHEAD frames (1.5 ms) ahead, so the sound is that much later. `x`: stereo sums, changed in place to <= `top`.
+void audio_limit(Limiter *l, int32_t *x, int frames, int top) {
+    for (int k = 0; k < frames; k++) {
+        int p = l->pos;
+        int32_t a = abs(x[k * 2]), b = abs(x[k * 2 + 1]);
+        if (b > a) a = b;
+        float need = a > top ? (float)top / (float)a : 1.f;
+        int32_t dl = l->delay[p * 2], dr = l->delay[p * 2 + 1];
+        l->delay[p * 2] = x[k * 2]; l->delay[p * 2 + 1] = x[k * 2 + 1];
+        l->need[p] = need;
+        l->pos = (p + 1) % LIM_AHEAD;
+        if (need < 1.f) l->busy = LIM_AHEAD * 2 + 44100;
+        if (l->busy) {
+            l->busy--;
+            float m = need;
+            for (int i = 0; i < LIM_AHEAD; i++) if (l->need[i] < m) m = l->need[i];
+            // l->down: how far it is turned down now; at once further, back with a time constant of 35 ms
+            float want = 1.f - m;
+            l->down = want > l->down ? want : l->down + (want - l->down) * (1.f / (44100 * .035f));
+            l->ramp[p] = l->down;
+            float s = 0;   // the mean over the look-ahead makes the way down a ramp that is complete when the peak comes out
+            for (int i = 0; i < LIM_AHEAD; i++) s += l->ramp[i];
+            float g = 1.f - s / LIM_AHEAD;
+            if (!l->busy) { l->down = 0; memset(l->ramp, 0, sizeof(l->ramp)); }
+            dl = (int32_t)((float)dl * g); dr = (int32_t)((float)dr * g);
+        }
+        x[k * 2] = dl > top ? top : (dl < -top ? -top : dl);
+        x[k * 2 + 1] = dr > top ? top : (dr < -top ? -top : dr);
+    }
+}
+
+// `rec`: the same at full volume for --record-audio, or NULL
+static void mix_into(int16_t *out, int frames, int16_t *rec) {
     int32_t acc[DEV_FRAMES * 2];
     memset(acc, 0, sizeof(int32_t) * frames * 2);
     for (int i = 0; i < NCH; i++) {
@@ -84,23 +122,23 @@ static void mix_into(int16_t *out, int frames) {
         InterlockedExchange64(&c->rd, rd + n);
     }
     late_log();
-    // soft knee above 24000 instead of hard clipping when music and effects add up
-    const int knee = 24000, room = 32767 - 24000;
+    static Limiter lim;
+    int up = g_cfg.vol_master > 100 ? g_cfg.vol_master : 100, down = g_cfg.vol_master < 100 ? g_cfg.vol_master : 100;
     for (int k = 0; k < frames * 2; k++) {
-        int32_t v = acc[k] * g_cfg.vol_master / 100;
-        int32_t a = v < 0 ? -v : v;
-        if (a > knee) {
-            int32_t over = a - knee;
-            a = knee + (int32_t)((int64_t)over * room / (over + room));
-            v = v < 0 ? -a : a;
-        }
-        out[k] = (int16_t)v;
+        if (up > 100) acc[k] = acc[k] * up / 100;
+        if (abs(acc[k]) > 32000) g_loud++;
+    }
+    audio_limit(&lim, acc, frames, 32000);
+    for (int k = 0; k < frames * 2; k++) {
+        if (rec) rec[k] = (int16_t)acc[k];
+        out[k] = (int16_t)(acc[k] * down / 100);
     }
 }
 
-// --record-audio: also write the final mix to bin\audio_capture.raw (s16 stereo 44.1 kHz) for checks
+// --record-audio: also write the final mix to bin\audio_capture.raw (s16 stereo 44.1 kHz, whatever the volume in the menu) for checks
 int g_record_audio;
 static FILE *g_rec;
+static int16_t g_recbuf[DEV_FRAMES * 2];
 static void record(const int16_t *s, int frames) {
     if (!g_record_audio) return;
     if (!g_rec) {
@@ -162,14 +200,14 @@ static DWORD WINAPI audio_thread(LPVOID p) {
         if (!g_wo) {
             if (!(g_wo = open_stream())) {
                 // keep taking the queued sound so no game thread waits for room forever
-                for (int i = 0; i < 17; i++) { mix_into(g_devbuf[0], DEV_FRAMES); Sleep(11); }
+                for (int i = 0; i < 17; i++) { mix_into(g_devbuf[0], DEV_FRAMES, NULL); Sleep(11); }
                 continue;
             }
             stuck = 0;
             log_msg("audio: device opened again");
         }
-        mix_into(g_devbuf[0], DEV_FRAMES);
-        record(g_devbuf[0], DEV_FRAMES);
+        mix_into(g_devbuf[0], DEV_FRAMES, g_recbuf);
+        record(g_recbuf, DEV_FRAMES);
         aaudio_result_t r = AAudioStream_write(g_wo, g_devbuf[0], DEV_FRAMES, 200000000);
         aaudio_stream_state_t st = AAudioStream_getState(g_wo);
         // an error, or the stream no longer plays (stopped, paused or disconnected by the system): open a new one
@@ -192,15 +230,18 @@ static DWORD WINAPI audio_thread(LPVOID p) {
     (void)p;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
     for (int i = 0; i < DEV_BUFS; i++) {
-        mix_into(g_devbuf[i], DEV_FRAMES);
+        mix_into(g_devbuf[i], DEV_FRAMES, NULL);
         waveOutWrite(g_wo, &g_hdr[i], sizeof(WAVEHDR));
     }
     for (;;) {
         WaitForSingleObject(g_evt, 50);
+        int done = 0;
+        for (int i = 0; i < DEV_BUFS; i++) done += (g_hdr[i].dwFlags & WHDR_DONE) != 0;
+        if (done == DEV_BUFS) g_dry++;
         for (int i = 0; i < DEV_BUFS; i++) {
             if (g_hdr[i].dwFlags & WHDR_DONE) {
-                mix_into(g_devbuf[i], DEV_FRAMES);
-                record(g_devbuf[i], DEV_FRAMES);
+                mix_into(g_devbuf[i], DEV_FRAMES, g_recbuf);
+                record(g_recbuf, DEV_FRAMES);
                 g_hdr[i].dwFlags &= ~WHDR_DONE;
                 waveOutWrite(g_wo, &g_hdr[i], sizeof(WAVEHDR));
             }

@@ -5,15 +5,16 @@
 #   tools\     recomp.py (MIPS -> C) and chd.py (CHD -> ISO); tools\ps2: Jun's data from the user's own PS2 disc (optional)
 #   toolchain\ the parts of llvm-mingw needed to compile the generated C and link the program
 #   python\    the parts of CPython needed to run these tools
-#   android\   base.apk (launcher, runtime, FFmpeg; no game code) and the parts of the Android NDK to compile and link
+#   android\   base.apk (launcher, runtime, FFmpeg, libktx; no game code) and the parts of the Android NDK to compile and link
 #   licenses\  license texts put next to the finished Android app
-#   game\      files installed next to the program: FFmpeg DLLs (LGPL), README, licenses
+#   game\      files installed next to the program: FFmpeg DLLs (LGPL), ktx.dll, README, licenses
 # The user's own disc image is decrypted, translated and compiled on their PC by the setup.
 #
 # Needs: a finished dev build (tools\build.ps1: generated\, build\ and game\EBOOT.elf) and the llvm-mingw
 # toolchain on PATH (the same one CMake uses; it also contains CPython 3.12 under python\). For Android: JDK 17,
-# Android SDK + NDK and a finished android\native\build.ps1.
-param([string]$Version = "0.7", [string]$Toolchain = "")
+# Android SDK + NDK and a finished android\native\build.ps1. For texture packs: KTX-Software (ktx.dll), installed;
+# its Android library is part of android\native\build.ps1.
+param([string]$Version = "0.8", [string]$Toolchain = "")
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
@@ -167,6 +168,10 @@ Write-Host "== game files"
 $ff = (Get-ChildItem tools\ffmpeg -Directory -Filter 'ffmpeg-*' | Select-Object -First 1).FullName
 New-Item -ItemType Directory -Force "$stage\game\licenses" | Out-Null
 foreach ($d in 'avcodec-62.dll', 'avutil-60.dll', 'swresample-6.dll') { Copy-Item "$ff\bin\$d" "$stage\game\" }
+$ktx = "$env:ProgramFiles\KTX-Software"  # texture packs (runtime\texpack.inc)
+if (-not (Test-Path "$ktx\bin\ktx.dll")) { throw 'KTX-Software is not installed (ktx.dll)' }
+Copy-Item "$ktx\bin\ktx.dll" "$stage\game\"
+Copy-Item "$ktx\share\doc\KTX-Software\html\license.html" "$stage\game\licenses\KTX-Software.html"
 Copy-Item README.md, README.de.md, THIRD-PARTY-NOTICES.md "$stage\game\"
 Copy-Item LICENSE "$stage\game\LICENSE.txt"
 Copy-Item "$ff\LICENSE.txt" "$stage\game\licenses\FFmpeg-LGPL.txt"

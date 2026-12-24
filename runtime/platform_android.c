@@ -67,6 +67,7 @@ void settings_load(void) {
     g_cfg.vsync = get("video", "vsync", 1, 0, 1);
     g_cfg.lower = get("video", "lowerwhenbehind", 1, 0, 1);
     g_cfg.sharp = get("video", "sharptext", 1, 0, 1);
+    g_cfg.texpack = get("video", "texturepack", 1, 0, 1);
     g_cfg.fastload = get("general", "fastloading", 1, 0, 1);
     g_cfg.versus = get("multiplayer", "versus", 0, 0, 2);
     char lang[16];
@@ -156,6 +157,46 @@ int platform_glyph(int px, uint32_t code, int *m, uint8_t **bits) {
     *bits = g_out_bits;
     pthread_mutex_unlock(&g_one);
     return 1;
+}
+// ---------------------------------------------------------------- texture packs in a folder the user chose (texpack.inc)
+// Called on the threads of texpack.inc only, which are no fibers: they may talk to Java themselves.
+static JNIEnv *java_env(void) {
+    JNIEnv *e = NULL;
+    if ((*g_vm)->GetEnv(g_vm, (void **)&e, JNI_VERSION_1_6) != JNI_OK) (*g_vm)->AttachCurrentThread(g_vm, &e, NULL);
+    return e;
+}
+void platform_java_detach(void) { (*g_vm)->DetachCurrentThread(g_vm); }
+static int java_failed(JNIEnv *e) {
+    if (!(*e)->ExceptionCheck(e)) return 0;
+    (*e)->ExceptionDescribe(e);
+    (*e)->ExceptionClear(e);
+    return 1;
+}
+int platform_packs(char (*name)[64], int max) {  // -1: no folder chosen
+    JNIEnv *e = java_env();
+    if (!e || (*e)->PushLocalFrame(e, 48)) return -1;
+    jmethodID m = (*e)->GetMethodID(e, (*e)->GetObjectClass(e, g_host), "packs", "()[Ljava/lang/String;");
+    jobjectArray a = m ? (*e)->CallObjectMethod(e, g_host, m) : NULL;
+    int n = java_failed(e) ? 0 : a ? (*e)->GetArrayLength(e, a) : -1;
+    if (n > max) n = max;
+    for (int i = 0; i < n; i++) {
+        jstring s = (*e)->GetObjectArrayElement(e, a, i);
+        const char *c = (*e)->GetStringUTFChars(e, s, NULL);
+        snprintf(name[i], 64, "%s", c);
+        (*e)->ReleaseStringUTFChars(e, s, c);
+    }
+    (*e)->PopLocalFrame(e, NULL);
+    return n;
+}
+int platform_pack_open(int folder, const char *name) {
+    JNIEnv *e = java_env();
+    if (!e || (*e)->PushLocalFrame(e, 8)) return -1;
+    static jmethodID m;
+    if (!m) m = (*e)->GetMethodID(e, (*e)->GetObjectClass(e, g_host), "packFile", "(ILjava/lang/String;)I");
+    int fd = m ? (*e)->CallIntMethod(e, g_host, m, folder, (*e)->NewStringUTF(e, name)) : -1;
+    if (java_failed(e)) fd = -1;
+    (*e)->PopLocalFrame(e, NULL);
+    return fd;
 }
 void platform_fatal(const char *text) {
     pthread_mutex_lock(&g_one);

@@ -35,6 +35,10 @@ foreach ($a in $Abi) {
     $z = [IO.Compression.ZipFile]::OpenRead((Get-ChildItem "download\ffmpeg-android\*-android-$(if ($a -eq 'x86_64') {'x86_64'} else {'arm64'}).jar").FullName)
     foreach ($n in 'libavcodec.so', 'libavutil.so', 'libswresample.so') { $e = $z.GetEntry("lib/$a/$n"); [IO.Compression.ZipFileExtensions]::ExtractToFile($e, "$root\$lib\$n", $true) }
     $z.Dispose()
+    # texture packs (runtime\texpack.inc): libktx.so of KTX-Software (KTX-Software-*-Android.zip, unpacked in download\ktx-android)
+    $ktx = Get-Item "download\ktx-android\KTX-Software-*-Android\$a\lib\libktx.so"
+    & "$(Split-Path $clang)\llvm-strip.exe" --strip-unneeded -o "$lib\libktx.so" $ktx.FullName
+    if ($LASTEXITCODE) { throw 'libktx.so' }
     if (-not $NoGame) {
         $script:newest = (Get-Item runtime\cpu.h).LastWriteTime
         $ren = 'imports', 'num_imports', 'functable', 'functable_count', 'mod_base', 'mod_size', 'mod_entry', 'mod_gp', 'mod_text_start', 'mod_text_end' | ForEach-Object { "-Dg_$_=game_$_" }

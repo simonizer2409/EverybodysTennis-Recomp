@@ -307,6 +307,7 @@ static void *vk_alloc(VkDeviceSize size, VkDeviceSize align, VkBuffer *buf, VkDe
 
 // ---------------------------------------------------------------- images
 
+static int vk_mips = 1;  // levels of the next picture
 static int vk_img_make(VImg *m, int w, int h, VkFormat fmt, VkImageUsageFlags use, int samples) {
     memset(m, 0, sizeof(*m));
     vk_st.imgs++;
@@ -315,7 +316,7 @@ static int vk_img_make(VImg *m, int w, int h, VkFormat fmt, VkImageUsageFlags us
     VkImageCreateInfo ci = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
     ci.imageType = VK_IMAGE_TYPE_2D; ci.format = fmt;
     ci.extent.width = (uint32_t)w; ci.extent.height = (uint32_t)h; ci.extent.depth = 1;
-    ci.mipLevels = ci.arrayLayers = 1; ci.samples = (VkSampleCountFlagBits)samples; ci.tiling = VK_IMAGE_TILING_OPTIMAL; ci.usage = use;
+    ci.mipLevels = (uint32_t)vk_mips; ci.arrayLayers = 1; ci.samples = (VkSampleCountFlagBits)samples; ci.tiling = VK_IMAGE_TILING_OPTIMAL; ci.usage = use;
     if (p_vkCreateImage(vkd, &ci, NULL, &m->img) != VK_SUCCESS) return 0;
     VkMemoryRequirements mr;
     p_vkGetImageMemoryRequirements(vkd, m->img, &mr);
@@ -327,7 +328,7 @@ static int vk_img_make(VImg *m, int w, int h, VkFormat fmt, VkImageUsageFlags us
     p_vkBindImageMemory(vkd, m->img, m->mem, 0);
     VkImageViewCreateInfo vi = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
     vi.image = m->img; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = fmt;
-    vi.subresourceRange.aspectMask = m->asp; vi.subresourceRange.levelCount = vi.subresourceRange.layerCount = 1;
+    vi.subresourceRange.aspectMask = m->asp; vi.subresourceRange.levelCount = (uint32_t)vk_mips; vi.subresourceRange.layerCount = 1;
     if (p_vkCreateImageView(vkd, &vi, NULL, &m->view) != VK_SUCCESS) { vk_img_destroy(m); memset(m, 0, sizeof(*m)); return 0; }
     return 1;
 }
@@ -354,7 +355,7 @@ static void vk_barrier(VkCommandBuffer cb, VkImage img, VkImageAspectFlags asp, 
     b.oldLayout = from; b.newLayout = to;
     b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     b.image = img;
-    b.subresourceRange.aspectMask = asp; b.subresourceRange.levelCount = b.subresourceRange.layerCount = 1;
+    b.subresourceRange.aspectMask = asp; b.subresourceRange.levelCount = VK_REMAINING_MIP_LEVELS; b.subresourceRange.layerCount = 1;
     p_vkCmdPipelineBarrier(cb, s, d, 0, 0, NULL, 0, NULL, 1, &b);
 }
 
@@ -792,7 +793,10 @@ static void vk_download(VRT *r) {
 typedef struct {
     uint64_t key, checked, used_frame, born, hash[32];  // hash: of 32 strips (vk_tex_strips)
     int w, h, used, changed, up;
-    VImg tex, big;
+    VImg tex, big, hd;  // hd: from a texture pack (texpack.inc)
+    struct HdJob *job;
+    size_t hd_size;
+    int hd_tried, hd_id;  // hd_id: 1 + its place in hd_list
 } VTex;
 #define MAX_VTEX 1024
 static VTex vk_tex[MAX_VTEX];
@@ -821,6 +825,8 @@ static int vk_tex_strips(VTex *e, const uint8_t *p, size_t bytes, int h, int *lo
     }
     return *hi;
 }
+static int vk_bc, vk_astc;  // compressed textures the graphics unit knows: BC7 (PC), ASTC (phones)
+#include "texpack.inc"
 static VTex *vk_tex_lookup(const DS *st, float *texs) {
     static const int bits[16] = { 16, 16, 16, 32, 4, 8, 16, 32, 4, 8, 8, 16, 16, 16, 16, 16 };
     int w = st->tex.w > 1024 ? 1024 : st->tex.w, h = st->tex.h > 1024 ? 1024 : st->tex.h;
@@ -834,6 +840,7 @@ static VTex *vk_tex_lookup(const DS *st, float *texs) {
     uint64_t key = hash_mem(&k, sizeof(k));
     size_t bytes = (size_t)st->tex.bufw * (size_t)h * bits[st->tex.fmt] / 8;
     if (bytes > (8u << 20)) bytes = 8u << 20;
+    int pitch = (int)(st->tex.bufw * bits[st->tex.fmt] / 8);
     texs[0] = 1.f / w; texs[1] = 1.f / h; texs[2] = 0; texs[3] = 0;
     VTex *e = NULL;
     int lru = -1;
@@ -853,8 +860,11 @@ static VTex *vk_tex_lookup(const DS *st, float *texs) {
                 vk_big_free(e);
                 tex_decode_rows(st, w, lo, hi);
                 vk_upload(&e->tex, g_tex_buf, w, lo, hi - lo, 1);
+                hd_load(e, st, ADDR(k.addr), pitch);
             }
         }
+        if (g_cfg.texpack && !e->hd_tried) hd_load(e, st, ADDR(k.addr), pitch);  // the switch was turned on
+        if (e->job) hd_poll(e);
         return vk_tex_last = e;
     }
     vk_st.miss++;
@@ -864,6 +874,7 @@ static VTex *vk_tex_lookup(const DS *st, float *texs) {
     }
     e = &vk_tex[lru];
     vk_big_free(e);
+    hd_free(e);
     VImg old = e->tex;
     int same = old.img && old.w == w && old.h == h && e->used_frame + 2 < g_gpu_frame;
     if (!same) vk_img_free(&e->tex);
@@ -875,6 +886,7 @@ static VTex *vk_tex_lookup(const DS *st, float *texs) {
     e->used = 1; e->key = key; e->w = w; e->h = h;
     int lo, hi;
     vk_tex_strips(e, ADDR(k.addr), bytes, h, &lo, &hi);
+    hd_load(e, st, ADDR(k.addr), pitch);
     e->checked = e->used_frame = e->born = g_gpu_frame;
     return vk_tex_last = e;
 }
@@ -931,7 +943,7 @@ static VImg *vk_resolve_texture(const DS *st, MainCB *cb, VRT *cur) {
         vk_download(src);
     }
     VTex *e = vk_tex_lookup(st, cb->texs);
-    return e ? &e->tex : NULL;
+    return e ? (e->hd.img && g_cfg.texpack ? &e->hd : &e->tex) : NULL;
 }
 
 // ---------------------------------------------------------------- drawing a queue
@@ -979,7 +991,7 @@ static VkSampler vk_aniso_sampler(int si) {
     if (*q) return *q;
     VkSamplerCreateInfo s = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
     s.magFilter = s.minFilter = VK_FILTER_LINEAR;
-    s.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    s.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR; s.maxLod = VK_LOD_CLAMP_NONE;
     s.addressModeU = si & 2 ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
     s.addressModeV = si & 4 ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
     s.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
@@ -1065,7 +1077,11 @@ static void vk_draw_run(const DS *st, int first, int count) {
     cb.f0[0] = textured; cb.f0[1] = p->texfunc; cb.f0[2] = p->texalpha; cb.f0[3] = p->dbl;
     cb.f1[0] = p->fog && !p->clear; cb.f1[1] = p->atest && !p->clear; cb.f1[2] = p->afunc; cb.f1[3] = p->clear;
     cb.f2[0] = p->aref; cb.f2[1] = p->amask; cb.f2[2] = src1;
-    cb.f2[3] = textured && g_cfg.sharp && N > 1 && st->tex.fmt == 4 && cb.texr[0] == 0.f &&
+    int hd = textured && vk_tex_last && &vk_tex_last->hd == tex;
+    // "alpha > 0": the compressed picture has specks of alpha 1 to 3 beside its edges; they would not be seen but
+    // write depth, and what the game draws behind them later would be missing there
+    if (hd && p->atest && p->afunc == 6 && p->aref < 8) cb.f2[0] = 8;
+    cb.f2[3] = textured && !hd && g_cfg.sharp && N > 1 && st->tex.fmt == 4 && cb.texr[0] == 0.f &&
                font_is_text_texture(st->tex.addr, st->tex.bufw, st->tex.w, st->tex.h);
     if (g_hdr_chain && !p->clear && !(g_draw_cmd->v[0].iw == 1.f && g_draw_cmd->v[1].iw == 1.f)) cb.f2[3] |= 2;
     cb.vp[2] = 0.35f * g_cfg.hdr_boost / 100.f;
@@ -1106,7 +1122,7 @@ static void vk_draw_run(const DS *st, int first, int count) {
     memcpy(vk_alloc(sizeof(GV) * (size_t)count, sizeof(GV), &vb, &vo), vk_gv + first, sizeof(GV) * (size_t)count);
     memcpy(vk_alloc(sizeof(cb), vk_lim.minUniformBufferOffsetAlignment, &ub, &uo), &cb, sizeof(cb));
     if (vb != vk_vb_bound) { VkDeviceSize zero = 0; p_vkCmdBindVertexBuffers(f->cmd, 0, 1, &vb, &zero); vk_vb_bound = vb; }
-    int si = (st->linear || big ? 1 : 0) | (st->wrap_u ? 0 : 2) | (st->wrap_v ? 0 : 4);
+    int si = (st->linear || big || hd ? 1 : 0) | (st->wrap_u ? 0 : 2) | (st->wrap_v ? 0 : 4);
     vk_bind(textured ? tex->view : vk_white.view, textured && st->linear && g_cfg.aniso && vk_aniso_ok ? vk_aniso_sampler(si) : vk_smp[si], ub, (uint32_t)uo);
     p_vkCmdDraw(f->cmd, (uint32_t)count, 1, (uint32_t)(vo / sizeof(GV)), 0);
     vk_st.draws++;
@@ -1624,6 +1640,8 @@ int vk_init(void) {
     p_vkGetPhysicalDeviceFeatures(vkp, &ft);
     vk_dual = en.dualSrcBlend = ft.dualSrcBlend;
     vk_aniso_ok = en.samplerAnisotropy = ft.samplerAnisotropy;
+    vk_bc = en.textureCompressionBC = ft.textureCompressionBC;
+    vk_astc = en.textureCompressionASTC_LDR = ft.textureCompressionASTC_LDR;
     vk_wwf = en.shaderStorageImageWriteWithoutFormat = ft.shaderStorageImageWriteWithoutFormat;
     VkQueueFamilyProperties qf[16];
     uint32_t nq = 16;
@@ -1716,7 +1734,7 @@ int vk_init(void) {
     for (int i = 0; i < 8; i++) {
         VkSamplerCreateInfo s = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
         s.magFilter = s.minFilter = i & 1 ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
-        s.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        s.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR; s.maxLod = VK_LOD_CLAMP_NONE;
         s.addressModeU = i & 2 ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
         s.addressModeV = i & 4 ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
         s.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;

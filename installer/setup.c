@@ -892,7 +892,7 @@ static int uninstall(int keep, int silent) {
     RegDeleteKeyW(HKEY_CURRENT_USER, APP_KEY);
     // the program files; saves (memstick) and tennis.ini only when asked
     const wchar_t *files[] = { GAME_EXE, L"tennis.log", L"shaders.cache", L"README.md", L"README.de.md", L"LICENSE.txt", L"THIRD-PARTY-NOTICES.md",
-                               L"avcodec-62.dll", L"avutil-60.dll", L"swresample-6.dll", NULL };
+                               L"avcodec-62.dll", L"avutil-60.dll", L"swresample-6.dll", L"ktx.dll", NULL };
     for (int i = 0; files[i]; i++) { swprintf(p, MAX_PATH, L"%ls\\%ls", dir, files[i]); DeleteFileW(p); }
     const wchar_t *dirs[] = { L"data", L"licenses", L"shots", L"ps2", NULL };
     for (int i = 0; dirs[i]; i++) { swprintf(p, MAX_PATH, L"%ls\\%ls", dir, dirs[i]); if (dir_exists(p)) delete_tree(p); }

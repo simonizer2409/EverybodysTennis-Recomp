@@ -16,6 +16,8 @@ typedef struct {
     int fg_limit;     // at most: 0 60, 1 120, 2 240 pictures per second, 3 no limit
     char fg_dll[260]; // the user's own Lossless.dll (empty: look in the usual places)
     int up2d;         // smoother enlarged 2D pictures (graphics card)
+    int texpack;      // use texture packs (texpack.inc; graphics card)
+    char tex_dir[260]; // folder with texture packs the user chose (empty: textures next to the game)
     int hdr;          // HDR output, after a restart (graphics card)
     int hdr_white;    // brightness of normal white in nits with HDR, 0: as set in Windows
     int hdr_gamut;    // HDR colours: percent of the way from sRGB to the wider P3 colours
@@ -66,6 +68,8 @@ void platform_fg_tick(void);
 int fg_dll_path(char *out, int n);
 int fg_failed(void);
 void fg_retry(void);
+int gpu_texpack_state(int look);  // 0 no texture pack, 1 ready, 2 ktx.dll is missing, 3 not with this graphics card; look: search again
+void gpu_texpack_folder(void);    // g_cfg.tex_dir has changed
 float gpu_hdr_white(void);  // nits in use
 int gpu_hdr_state(void);  // 0 off, 1 shown, 2 Windows or the screen is not in HDR mode, 3 after a restart, 4 not offered by the driver
 void gpu_close(void);         // at the end of the game

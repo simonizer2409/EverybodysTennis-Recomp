@@ -43,6 +43,9 @@ class LauncherVm(app: Application) : AndroidViewModel(app) {
 
     private val saveDir get() = File(root, "memstick/PSP/SAVEDATA")
 
+    /** what the settings show about the folder with texture packs, null: none chosen (above init, which sets it) */
+    var texInfo by mutableStateOf<String?>(null); private set
+
     init { prepare(); refresh() }
 
     /** Data that came with a private build of the app. */
@@ -55,6 +58,7 @@ class LauncherVm(app: Application) : AndroidViewModel(app) {
 
     fun refresh() {
         listDrivers()
+        showTextures()
         val trial = Files.driverTrial(getApplication())
         if (trial.exists() && System.currentTimeMillis() - trial.lastModified() > 2000) {  // the game ended before its first picture
             trial.delete()
@@ -120,6 +124,39 @@ class LauncherVm(app: Application) : AndroidViewModel(app) {
         tmp.renameTo(f)
         withContext(Dispatchers.Main) { dll = true; if (int("framegen", "on", 0) == 0) put("framegen", "on", 1) }
         tr("Lossless.dll übernommen", "Lossless.dll added")
+    }
+
+    // ---------------------------------------------------------------- texture packs
+    fun texUri(): Uri? = TexturePacks.allowed(getApplication(), prefs.getString("textures", null))
+
+    private fun showTextures() {
+        val u = texUri()
+        val n = prefs.getInt("texcount", 0)
+        texInfo = when {
+            u != null -> DocumentsContract.getTreeDocumentId(u).substringAfter(':').ifEmpty { "/" } + tr(" · $n Texturen", " · $n textures")
+            prefs.contains("textures") -> tr("Der Ordner ist nicht mehr lesbar. Bitte wähle ihn neu.", "The folder can no longer be read. Please choose it again.")
+            else -> null
+        }
+    }
+    /** The app keeps the right to read this folder; nothing is copied. */
+    fun chooseTextures(u: Uri) = job {
+        val c = getApplication<Application>()
+        val p = TexturePacks(c, u)
+        val n = p.count
+        if (n == 0) return@job tr("In diesem Ordner ist kein Texturpaket (es fehlt die Datei index.hd2).", "There is no texture pack in this folder (the file index.hd2 is missing).")
+        val old = texUri()
+        c.contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (old != null && old != u) try { c.contentResolver.releasePersistableUriPermission(old, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
+        prefs.edit().putString("textures", u.toString()).putInt("texcount", n).apply()
+        withContext(Dispatchers.Main) { put("video", "texturepack", 1) }
+        if (p.packs.size == 1) tr("Texturpaket gefunden: $n Texturen", "Texture pack found: $n textures")
+        else tr("${p.packs.size} Texturpakete gefunden: $n Texturen", "${p.packs.size} texture packs found: $n textures")
+    }
+    fun forgetTextures() {
+        texUri()?.let { try { getApplication<Application>().contentResolver.releasePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { } }
+        prefs.edit().remove("textures").remove("texcount").apply()
+        showTextures()
+        say(tr("Ordner entfernt. Die Dateien bleiben, wo sie sind.", "Folder removed. The files stay where they are."))
     }
 
     // ---------------------------------------------------------------- Vulkan drivers (Turnip)

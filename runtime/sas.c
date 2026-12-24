@@ -39,6 +39,8 @@ typedef struct {
 } SasCore;
 
 static SasCore g_sas;
+static Limiter g_lim;
+uint32_t g_sas_clip, g_sas_peak, g_sas_cut;  // for the log (audio.c): samples too loud for 16 bits, highest sum, voices restarted while sounding
 
 static const int k_f0[5] = { 0, 60, 115, 98, 122 };
 static const int k_f1[5] = { 0, 0, -52, -55, -60 };
@@ -157,8 +159,13 @@ static void mix(int16_t *outbuf, uint32_t inaddr, int lmix, int rmix, int grain)
     for (int k = 0; k < grain * 2; k++) {
         int32_t s = vol == 100 ? acc[k] : acc[k] * vol / 100;
         if (inaddr) s += ((int16_t)RD16(inaddr + k * 2)) * ((k & 1) ? rmix : lmix) >> 12;
-        outbuf[k] = (int16_t)(s > 32767 ? 32767 : (s < -32768 ? -32768 : s));
+        acc[k] = s;
+        uint32_t a = (uint32_t)abs(s);
+        if (a > g_sas_peak) g_sas_peak = a;
+        if (a > 32767) g_sas_clip++;
     }
+    audio_limit(&g_lim, acc, grain, 31000);
+    for (int k = 0; k < grain * 2; k++) outbuf[k] = (int16_t)acc[k];
 }
 
 static Voice *voice(Ctx *c, uint32_t idx) {
@@ -217,6 +224,7 @@ static void __sceSasSetVolume(Ctx *c) {
 static void __sceSasSetKeyOn(Ctx *c) {
     Voice *v = voice(c, A1);
     if (!v) return;
+    if (v->on && abs(v->cur) * (v->level >> 7) >> 8 > 1000) g_sas_cut++;
     v->on = 1; v->paused = 0; v->ended = 0;
     v->blk = 0; v->nblocks = (int)(v->vagsize / 16); v->loopblk = -1; v->vag_end = 0;
     {

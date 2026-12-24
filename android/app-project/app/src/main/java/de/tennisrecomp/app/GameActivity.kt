@@ -48,6 +48,8 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     private val pads = Array(2) { PadInput() }
     private val devices = mutableListOf<Int>()   // controllers in the order in which they were first used
 
+    private var textures: TexturePacks? = null
+
     class PadInput { var keys = 0; var hat = 0; var x = 128; var y = 128; var trig = 0 }
 
     override fun onCreate(b: Bundle?) {
@@ -80,6 +82,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         pickRate()
         val drv = if (prefs.int("video", "renderer", 1) != 0) Files.driver(this, prefs.str("video", "driver", "")) else null
         if (drv != null) { Files.driverTrial(this).writeText("1"); Native.driver(drv.path, prefs.int("video", "driverdraw", 0), prefs.int("video", "driverflicker", 0) != 0); watchDriver() }
+        textures = intent.getStringExtra("textures")?.let { TexturePacks(this, Uri.parse(it)) }
         Native.start(this, root.path, Files.game(this), fd, lang, intent.getStringExtra("args") ?: "")
         main.post(object : Runnable { override fun run() { val out = Native.fpsOut(); fpsText.text = if (out > 0) "${Native.fps()} → $out fps" else if (out < 0) tr("${Native.fps()} fps (Zwischenbilder nicht möglich)", "${Native.fps()} fps (generated pictures not possible)") else "${Native.fps()} fps"; main.postDelayed(this, 500) } })
     }
@@ -277,6 +280,14 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         done.await()
         return result
     }
+
+    /** Folders with texture packs in the one the user chose, null: none chosen (threads of texpack.inc). */
+    @Suppress("unused")
+    fun packs(): Array<String>? = textures?.packs?.map { it.name }?.toTypedArray()
+
+    /** A file of such a pack: file descriptor, -1 if it is not there. */
+    @Suppress("unused")
+    fun packFile(folder: Int, name: String): Int = textures?.file(folder, name) ?: -1
 
     @Suppress("unused")
     fun fatal(text: String) = runOnUiThread {

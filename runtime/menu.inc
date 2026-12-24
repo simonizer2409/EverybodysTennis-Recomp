@@ -10,6 +10,7 @@ enum { IT_KEY = 100 };  // IT_KEY + PSP button: key binding rows
 static const int g_items_pause[] = { MI_RESUME, MI_SETTINGS, MI_KEYS, MI_RES, MI_ASPECT, MI_VERSUS, MI_QUIT, -1 };
 static const int g_items_video[] = { MI_RES, MI_ASPECT, MI_FULL, MI_SIZE, MI_SCALING, MI_FILTER,
                                      MI_MSAA, MI_FXAA, MI_ANISO, MI_UP2D, MI_SHARP,
+                                     MI_TEXPACK, MI_TEXDIR,
                                      MI_FRAMEGEN, MI_FGLIMIT, MI_FGDLL,
                                      MI_VSYNC, MI_LOWER, MI_FASTLOAD, MI_FPS, MI_RENDERER, -1 };
 static const int g_items_color[] = { MI_BRIGHT, MI_CONTRAST, MI_SATUR, MI_BLOOM, MI_HDR, MI_HDRWHITE, MI_HDRGAMUT, MI_HDRBOOST, MI_COLRESET, -1 };
@@ -48,6 +49,7 @@ static const wchar_t *item_section(int it) {
     switch (it) {
     case MI_RES: return TR(L"Bild", L"Picture");
     case MI_MSAA: return TR(L"Qualität", L"Quality");
+    case MI_TEXPACK: return TR(L"Texturen", L"Textures");
     case MI_FRAMEGEN: return TR(L"Zwischenbilder", L"Generated pictures");
     case MI_VSYNC: return TR(L"Takt und Laden", L"Timing and loading");
     case MI_FPS: return TR(L"System", L"System");
@@ -67,6 +69,7 @@ static int item_toggle(int it, int *on) {
     case MI_FXAA: *on = g_cfg.fxaa; return 1;
     case MI_UP2D: *on = g_cfg.up2d; return 1;
     case MI_SHARP: *on = g_cfg.sharp; return 1;
+    case MI_TEXPACK: *on = g_cfg.texpack && gpu_texpack_state(0) == 1; return 1;
     case MI_VSYNC: *on = g_cfg.vsync; return 1;
     case MI_LOWER: *on = g_cfg.lower; return 1;
     case MI_FASTLOAD: *on = g_cfg.fastload; return 1;
@@ -78,7 +81,7 @@ static int item_toggle(int it, int *on) {
 
 // rows with a value that left/right changes
 static int item_has_value(int it) {
-    return it < IT_KEY && it != MI_RESUME && it != MI_SETTINGS && it != MI_KEYS && it != MI_KEYRESET && it != MI_FGDLL && it != MI_COLRESET && it != MI_QUIT;
+    return it < IT_KEY && it != MI_RESUME && it != MI_SETTINGS && it != MI_KEYS && it != MI_KEYRESET && it != MI_FGDLL && it != MI_TEXDIR && it != MI_COLRESET && it != MI_QUIT;
 }
 
 static const wchar_t *item_help(int it) {
@@ -117,6 +120,12 @@ static const wchar_t *item_help(int it) {
     case MI_SHARP:
         return TR(L"Zeichnet Texte des Spiels mit schärferen Kanten. Wirkt ab 2x Auflösung und nur mit der Grafikkarte. Texte, die als fertiges Bild auf der Disc liegen, ändern sich nicht.",
                   L"Draws the game's text with sharper edges. Works from 2x resolution and only with the graphics card. Text that is a finished picture on the disc does not change.");
+    case MI_TEXPACK:
+        return TR(L"Zeigt feinere Texturen aus dem Ordner, der darunter steht. Gilt sofort. Es ist kein Paket enthalten, du brauchst ein eigenes. Nur mit der Grafikkarte.",
+                  L"Shows finer textures from the folder given below. Takes effect at once. No pack is included, you need your own. Graphics card only.");
+    case MI_TEXDIR:
+        return TR(L"Wähle den Ordner mit deinen Texturpaketen: ein Paket selbst (darin liegt index.hd2) oder den Ordner darüber mit mehreren Paketen. Gilt sofort. Entf stellt „textures“ neben dem Spiel wieder ein.",
+                  L"Choose the folder with your texture packs: a pack itself (index.hd2 is in it) or the folder above it with several packs. Takes effect at once. Del goes back to “textures” next to the game.");
     case MI_VOL: return TR(L"Lautstärke für alles.", L"Volume of everything.");
     case MI_MUSIC: return TR(L"Lautstärke von Musik, Sprache und Videos.", L"Volume of music, voices and videos.");
     case MI_SFX: return TR(L"Lautstärke der Geräusche, zum Beispiel Ballschläge.", L"Volume of sound effects such as ball hits.");
@@ -210,6 +219,50 @@ static void choose_dll(void) {
     if (g_gpu) fg_retry();
 }
 
+// the folder dialog of Windows; ole32 is loaded by hand, the setup links without it
+static void choose_textures(void) {
+    static const GUID cls = { 0xDC1C5A9C, 0xE88A, 0x4DDE, { 0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7 } };  // FileOpenDialog
+    static const GUID iid = { 0xD57C7288, 0xD4AD, 0x4768, { 0xBE, 0x02, 0x9D, 0x96, 0x95, 0x32, 0xD9, 0x60 } };  // IFileOpenDialog
+    HMODULE ole = LoadLibraryA("ole32.dll");
+    HRESULT (WINAPI *init)(void *, DWORD) = (void *)GetProcAddress(ole, "CoInitializeEx");
+    HRESULT (WINAPI *make)(const GUID *, void *, DWORD, const GUID *, void **) = (void *)GetProcAddress(ole, "CoCreateInstance");
+    void (WINAPI *mfree)(void *) = (void *)GetProcAddress(ole, "CoTaskMemFree");
+    void (WINAPI *done)(void) = (void *)GetProcAddress(ole, "CoUninitialize");
+    if (!init || !make || !mfree || !done) return;
+    HRESULT in = init(NULL, COINIT_APARTMENTTHREADED);
+    IFileOpenDialog *d = NULL;
+    IShellItem *it = NULL;
+    wchar_t *path = NULL;
+    if (SUCCEEDED(make(&cls, NULL, CLSCTX_INPROC_SERVER, &iid, (void **)&d))) {
+        DWORD o = 0;
+        d->lpVtbl->GetOptions(d, &o);
+        d->lpVtbl->SetOptions(d, o | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR);
+        d->lpVtbl->SetTitle(d, TR(L"Ordner mit Texturpaketen auswählen", L"Choose the folder with texture packs"));
+        if (SUCCEEDED(d->lpVtbl->Show(d, g_hwnd)) && SUCCEEDED(d->lpVtbl->GetResult(d, &it))) {
+            it->lpVtbl->GetDisplayName(it, SIGDN_FILESYSPATH, &path);
+            it->lpVtbl->Release(it);
+        }
+        d->lpVtbl->Release(d);
+    }
+    if (path) {
+        char p[260];
+        BOOL lost = FALSE;
+        int n = WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, path, -1, p, sizeof(p), NULL, &lost);
+        if (n > 0 && !lost) {
+            strcpy(g_cfg.tex_dir, p);
+            g_cfg.texpack = 1;
+            gpu_texpack_folder();
+        } else MessageBoxW(g_hwnd, TR(L"Dieser Ordner hat einen Namen, den das Spiel nicht lesen kann. Bitte nimm einen anderen.", L"The game cannot read the name of this folder. Please use another one."), L"Everybody's Tennis Recomp", MB_ICONINFORMATION);
+        mfree(path);
+    }
+    if (SUCCEEDED(in)) done();
+}
+static void textures_default(void) {
+    if (!g_cfg.tex_dir[0]) return;
+    g_cfg.tex_dir[0] = 0;
+    gpu_texpack_folder();
+}
+
 // dir: -1 left, +1 right, 0 confirm
 static void menu_change(int dir) {
     int step = dir ? dir : 1, it = menu_item();
@@ -235,6 +288,7 @@ static void menu_change(int dir) {
         break;
     case MI_FGLIMIT: g_cfg.fg_limit = (g_cfg.fg_limit + 4 + step) % 4; break;
     case MI_FGDLL: if (!dir) choose_dll(); break;
+    case MI_TEXDIR: if (!dir) choose_textures(); break;
     case MI_UP2D: g_cfg.up2d = !g_cfg.up2d; break;
     case MI_HDR: g_cfg.hdr = !g_cfg.hdr; break;
     case MI_HDRWHITE: g_cfg.hdr_white = step < 0 && g_cfg.hdr_white <= 80 ? 0 : !g_cfg.hdr_white ? (step > 0 ? 80 : 0) : clampv(g_cfg.hdr_white + step * 20, 80, 400); break;
@@ -260,6 +314,10 @@ static void menu_change(int dir) {
     case MI_LOWER: g_cfg.lower = !g_cfg.lower; break;
     case MI_FASTLOAD: g_cfg.fastload = !g_cfg.fastload; break;
     case MI_SHARP: g_cfg.sharp = !g_cfg.sharp; break;
+    case MI_TEXPACK:  // a pack may have been copied in the meantime
+        if (gpu_texpack_state(0) == 1) g_cfg.texpack = !g_cfg.texpack;
+        else if (gpu_texpack_state(1) == 1) g_cfg.texpack = 1;
+        break;
     case MI_VOL: g_cfg.vol_master = clampv(g_cfg.vol_master + step * 10, 0, 200); break;
     case MI_MUSIC: g_cfg.vol_music = clampv(g_cfg.vol_music + step * 10, 0, 200); break;
     case MI_SFX: g_cfg.vol_sfx = clampv(g_cfg.vol_sfx + step * 10, 0, 200); break;
@@ -310,6 +368,7 @@ static void menu_key(int vk) {
         case 'E': case VK_NEXT: case VK_TAB: menu_tab(1); break;
         case VK_RETURN: case VK_SPACE: case 'K': menu_change(0); break;
         case VK_ESCAPE: case VK_F1: case VK_BACK: menu_back(); break;
+        case VK_DELETE: if (menu_item() == MI_TEXDIR) textures_default(); break;
         default: break;
         }
     InvalidateRect(g_hwnd, NULL, FALSE);
@@ -490,6 +549,7 @@ static void draw_row(int row, int it, float x, float y, float w, float h, float 
         fill_round(C_BALL, x, y + h * 0.04f, w, h * 0.92f, h * 0.3f);
         fg = fg2 = C_INK;
     } else if (it == MI_QUIT) fg = dark ? 0xFFFFB59Au : C_CLAY;
+    if (it == MI_TEXPACK && !sel && gpu_texpack_state(0) != 1) fg = fg2 = 0xFF9DAFA8u;  // nothing to switch
     hit_add(x, y, w, h, row, 0, 0);
     float pad = h * 0.42f;
     if (!v[0]) { text(l, size, dark || sel, fg, x + pad, y, w - 2 * pad, h, AL_LEFT, 0); return; }

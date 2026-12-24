@@ -168,6 +168,8 @@ private fun LazyListScope.picture(vm: LauncherVm) {
     item { Group { Pick(vm, tr("Kantenglättung (MSAA)", "Anti-aliasing (MSAA)"), tr("Glattere Kanten an 3D-Figuren", "Smoother edges of 3D shapes"), "video", "msaa", 1, listOf(tr("Aus", "Off"), "2x", "4x", "8x")) } }
     item { Group { Toggle(vm, "FXAA", tr("Glättet Kanten im fertigen Bild, kostet wenig", "Smooths edges of the finished picture, cheap"), "video", "fxaa", 0) } }
     item { Group(last = true) { Pick(vm, tr("Anisotrope Filterung", "Anisotropic filtering"), tr("Schärfere schräg gesehene Flächen", "Sharper surfaces seen at an angle"), "video", "anisotropic", 2, listOf(tr("Aus", "Off"), "2x", "4x", "8x", "16x")) } }
+    item { Header(tr("Texturpaket", "Texture pack")) }
+    item { TextureRows(vm) }
     item { Header(tr("Grafiktreiber", "Graphics driver")) }
     item { DriverRows(vm) }
     item { Header(tr("Zwischenbilder", "Generated pictures")) }
@@ -196,6 +198,21 @@ private fun LazyListScope.picture(vm: LauncherVm) {
     item { Group { Amount(vm, tr("Kontrast", "Contrast"), "color", "contrast", 100, 50, 150) } }
     item { Group { Amount(vm, tr("Sättigung", "Saturation"), "color", "saturation", 100, 0, 200) } }
     item { Group(last = true) { Amount(vm, tr("Leuchten heller Stellen", "Glow of bright areas"), "color", "glow", 0, 0, 100) } }
+}
+
+@Composable
+private fun TextureRows(vm: LauncherVm) {
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { if (it != null) vm.chooseTextures(it) }
+    val info = vm.texInfo
+    Column(Modifier.widthIn(max = 840.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Group(first = true) { Toggle(vm, tr("Texturpaket benutzen", "Use texture pack"), tr("Feinere Texturen aus deinem eigenen Paket. Braucht Vulkan", "Finer textures from your own pack. Needs Vulkan"), "video", "texturepack", 1) }
+        Group(last = info == null) {
+            Row2(tr("Ordner auswählen", "Choose folder"), info ?: tr("Der Ordner mit deinen Texturpaketen, auf dem Handy oder der SD-Karte. Er wird nicht kopiert", "The folder with your texture packs, on the phone or SD card. It is not copied"),
+                { if (!vm.busy) pick.launch(null) }) { Icon(Icons.Rounded.FolderOpen, null, tint = MaterialTheme.colorScheme.primary) }
+        }
+        if (info != null) Group(last = true) { Row2(tr("Diesen Ordner nicht mehr benutzen", "Stop using this folder"), "", { vm.forgetTextures() }) { Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error) } }
+        if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    }
 }
 
 @Composable

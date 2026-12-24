@@ -14,7 +14,7 @@
 #include "settings.h"
 
 #define MAX_IDS 6
-#define FRAME 2048
+#define FRAME 2048   // samples in a frame of ATRAC3plus, the most there are; see flen
 #define ERR_NO_ID 0x80630016
 #define ERR_BAD_ID 0x80630005
 #define ERR_NO_DATA 0x80630010
@@ -162,6 +162,10 @@ static int codec_open(Atrac *a) {
     return 1;
 }
 
+// samples in one frame, also what one decode call gives the game: 2048 with ATRAC3plus, but 1024 with ATRAC3 (music and
+// crowd of a match). With 2048 for both the game got its sound too late: 6 ms of silence every 52 ms, a scratching sound
+static int flen(const Atrac *a) { return a->codec == 0x1001 ? 1024 : FRAME; }
+
 static int nframes(Atrac *a) { return a->blockalign ? (int)(a->datasize / (uint32_t)a->blockalign) : 0; }
 
 static void fifo_push(Atrac *a, const int16_t *s, int n) {
@@ -222,17 +226,17 @@ static int decode_frame(Atrac *a, int16_t *out) {
 }
 
 static void seek_raw(Atrac *a, int64_t raw) {
-    int f = (int)(raw / FRAME);
+    int f = (int)(raw / flen(a));
     int start = f > 0 ? f - 1 : 0;  // decode one frame ahead to prime the overlap
     if (a->ctx) p_flush(a->ctx);
     a->frame = start;
-    a->decpos = (int64_t)start * FRAME;
+    a->decpos = (int64_t)start * flen(a);
     a->fifo_n = 0;
     a->pos = raw;
 }
 
 static int64_t end_pos(Atrac *a) {
-    int64_t e = a->total ? a->skip + a->total : (int64_t)nframes(a) * FRAME;
+    int64_t e = a->total ? a->skip + a->total : (int64_t)nframes(a) * flen(a);
     if (a->loopend >= 0 && a->loopnum != 0 && a->loopend + 1 < e) e = a->loopend + 1;
     return e;
 }
@@ -366,8 +370,9 @@ static int remain_frames(Atrac *a) {
 static void sceAtracDecodeData(Ctx *c) {
     Atrac *a = get(A0);
     if (!a) { RET(ERR_BAD_ID); return; }
-    fill(a, FRAME);
-    int n = a->fifo_n < FRAME ? a->fifo_n : FRAME;
+    int fl = flen(a);
+    fill(a, fl);
+    int n = a->fifo_n < fl ? a->fifo_n : fl;
     if (A1 && n) memcpy(ADDR(A1), a->fifo, sizeof(int16_t) * a->channels * n);
     memmove(a->fifo, a->fifo + n * a->channels, sizeof(int16_t) * a->channels * (a->fifo_n - n));
     a->fifo_n -= n;
@@ -388,8 +393,8 @@ static void sceAtracGetNextSample(Ctx *c) {
     Atrac *a = get(A0);
     if (!a) { RET(ERR_BAD_ID); return; }
     int64_t left = end_pos(a) - a->pos + a->fifo_n;
-    if (a->loopnum != 0 && a->loopend >= 0) left = FRAME;
-    if (A1) WR32(A1, (uint32_t)(left > FRAME ? FRAME : (left < 0 ? 0 : left)));
+    if (a->loopnum != 0 && a->loopend >= 0) left = flen(a);
+    if (A1) WR32(A1, (uint32_t)(left > flen(a) ? flen(a) : (left < 0 ? 0 : left)));
     RET(0);
 }
 static void sceAtracSetLoopNum(Ctx *c) {
@@ -404,7 +409,7 @@ static void sceAtracGetStreamDataInfo(Ctx *c) {
     uint32_t wptr = a->buf, writable = 0, roff = a->readoff;
     if (a->streaming) {
         if (a->readoff >= a->filesize && a->loopnum != 0 && a->loopend >= 0) {
-            a->readoff = a->dataoff + (uint32_t)(a->loopstart / FRAME) * a->blockalign;  // reader restarts at the loop
+            a->readoff = a->dataoff + (uint32_t)(a->loopstart / flen(a)) * a->blockalign;  // reader restarts at the loop
             roff = a->readoff;
             if (a->ring) {  // the next bytes in the ring belong to the loop start
                 if (a->nseg == 16) { memmove(&a->seg[0], &a->seg[1], sizeof(a->seg[0]) * 15); a->nseg--; }

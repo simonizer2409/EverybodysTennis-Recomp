@@ -98,6 +98,9 @@ const char *io_memstick(void);  // memory stick folder below the root ("memstick
 uint8_t *io_load_disc_file_by_header(const uint8_t *hdr, size_t n, uint32_t *size_out);
 uint8_t *io_load_disc_path(const char *psp_path, uint32_t *size_out);
 void audio_init(void);
+#define LIM_AHEAD 64
+typedef struct { int32_t delay[LIM_AHEAD * 2]; float need[LIM_AHEAD], ramp[LIM_AHEAD], down; int pos, busy; } Limiter;  // all 0 at the start
+void audio_limit(Limiter *l, int32_t *x, int frames, int top);  // audio.c
 
 // display / ctrl / ge (gfx.c, ge.c)
 void gfx_register(void);
