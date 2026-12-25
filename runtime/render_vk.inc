@@ -787,6 +787,7 @@ static void vk_download(VRT *r) {
     r->dirty = 0;
     vk_begin();
 }
+static void vk_download_all(void) { for (int i = 0; i < MAX_VRT; i++) if (vk_rt[i].used) vk_download(&vk_rt[i]); }
 
 // ---------------------------------------------------------------- textures
 

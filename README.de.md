@@ -56,7 +56,7 @@ bleiben erhalten.
 Ohne Fenster (z. B. für Skripte):
 
 ```powershell
-EverybodysTennisRecomp-Setup-0.8.2.exe /S /iso="D:\Spiele\Everybodys Tennis.iso" /lang=de
+EverybodysTennisRecomp-Setup-0.9.exe /S /iso="D:\Spiele\Everybodys Tennis.iso" /lang=de
 ```
 
 Weitere Schalter: `/ps2iso=<Abbild>` (PS2-Disc, für Jun), `/target=windows|android|both`, `/apkdir=<Ordner>` (Android-App), `/dir=<Ordner>`, `/nodesktop`, `/nostartmenu`, `/importsave` (PPSSPP-Spielstand übernehmen).

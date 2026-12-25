@@ -243,9 +243,9 @@ void versus_hit(Ctx *c, uint32_t a) {
             g_launch = 2;
         }
     }
-    else if (a == OV_TEXT_FN) { if (g_ov_name) ov_name_hit(c); }
+    else if (a == OV_TEXT_FN) { void ps2sel_ov_text(uint32_t); ps2sel_ov_text(c->r[4]); if (g_ov_name) ov_name_hit(c); }
     else if (a == g_vs_ov_fn[0] || a == g_vs_ov_fn[1] || a == g_vs_ov_fn[2] || a == g_vs_ov_fn[4] || a == g_vs_ov_fn[5]) {
-        if (a == OV_PANEL_FN || a == OV_PANEL2_FN || a == OV_ATTR_FN) { void ps2sel_overview(int); ps2sel_overview(1); }  // ps2char.c
+        if (a == OV_PANEL_FN || a == OV_PANEL2_FN || a == OV_ATTR_FN) { void ps2sel_overview(int), ps2sel_ov_panel(int); ps2sel_overview(1); ps2sel_ov_panel((int)c->r[5]); if (g_debug) log_msg("versus: overview panel %08X slot %d", a, (int)c->r[5]); }  // ps2char.c
         ov_hit(c, a);
     }
     else if (a == g_vs_hub_fn && !g_taken) {
@@ -351,6 +351,9 @@ static void free_menu_hit(void) {
     int prev = g_last_step;
     g_last_step = st;
     if (g_debug) log_msg("versus: free play step %d -> %d", prev, st);
+    // back here after a match with Jun: the opponent list shows Amorette again (ps2char.c). With two players in singles
+    // the list is skipped, and the step stays 1 behind the character select
+    if (st >= 1 && st <= 3 && !(versus_enabled() && scene_singles())) { void ps2sel_hub(void); ps2sel_hub(); }
     if (!versus_enabled() || !scene_singles() || (st != 2 && st != 3)) return;
     int forward = st == 2 ? prev != 3 : prev == 2;
     if (g_debug) log_msg("versus: skip screen %d with %s", st, forward ? "Cross" : "Circle");

@@ -28,12 +28,14 @@ static void render_start_workers(void);
 extern int g_gpu;
 extern int g_debug;
 static void vk_flush(void);
+static void vk_download_all(void);
 static int vk_block_transfer(uint32_t src, uint32_t dst, uint32_t sw, uint32_t dw, uint32_t sx, uint32_t sy,
                              uint32_t dx, uint32_t dy, uint32_t w, uint32_t h, uint32_t bpp);
 static int g_gpu_res_req;
 void render_init(void) { render_start_workers(); }
 int render_bbox_visible(void) { return 1; }
 void render_flush(void) { render_flush_queue(); }
+static int g_readback;  // hook_portrait
 
 // ---------------------------------------------------------------- vertex decoding
 
@@ -1037,7 +1039,7 @@ static void render_flush_queue(void) {
         g_stat_flushes++;
         g_stat_cmds += (uint64_t)g_ncmds;
         uint64_t t0 = kernel_time_us();
-        if (g_gpu) vk_flush();
+        if (g_gpu && !g_readback) vk_flush();
         else {
             int rows = g_queue_ymax / g_res + 1;  // PSP rows
             for (int i = 0; i < g_ntg; i++) if (g_tg[i].y1 + 1 > rows) rows = g_tg[i].y1 + 1;
@@ -1312,6 +1314,20 @@ static void load_clut(uint32_t data) {
 }
 
 void render_prim(uint32_t data) { do_prim(data); }
+
+// The portraits of the score display (tools/recomp.py HOOKS): the game draws a head and reads the colours and
+// the depths of it back from VRAM at once. In between the software renderer draws, it works right in VRAM; the
+// graphics card takes the changed rows over with its next flush (vk_sync_up).
+void hook_portrait(int on) {
+    if (on == g_readback) return;
+    render_flush_queue();
+    if (on && g_gpu) vk_download_all();
+    g_readback = on;
+    if (on) return;
+    // the PSP shows VRAM again 2 MB higher with the depth buffer in plain order; the game reads the depths there
+    uint32_t zb = 0x04000000u | (R(GE_ZBUFPTR) & 0x1FFFF0);
+    memcpy(ADDR(zb + 0x200000), ADDR(zb), 512 * 272 * 2);
+}
 
 void ge_cmd(uint32_t cmd, uint32_t data, uint32_t raw) {
     (void)raw;

@@ -28,6 +28,18 @@ HOOKS = {
     0x0886BF1C: "hook_aspect(c);",
     # player motion request (upper/lower body), for --trace-motion
     0x088C23A8: "hook_motion(c);",
+    # the network object (648 bytes, new): its start fails without a network before it clears its lists, and
+    # leaving the search for rooms then freed whatever the memory held there
+    0x088CA2D4: "memset(ADDR(c->r[4]), 0, 648);",
+    # portraits of the score display: f_088A713C draws a player's head into the middle of the picture, copies
+    # 64x64 pixels of it out of VRAM and cuts out the background with the depth buffer
+    0x088A72F4: "hook_portrait(1);",
+    0x088A7394: "hook_portrait(0);",
+    0x088A73AC: "ps2char_portrait(c->r[18], c->r[17], c->r[19]);",  # player, the copy, the depths
+    # f_0899BDAC does the same for other pictures (0x0899C370: its end, also when it gives up early)
+    0x0899BEC0: "hook_portrait(1);",
+    0x0899C148: "hook_portrait(0);",
+    0x0899C370: "hook_portrait(0);",
 }
 CHUNK = 160  # functions per output file
 

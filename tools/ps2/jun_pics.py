@@ -59,36 +59,44 @@ def fnv(b):
     return h
 
 
-def love(path):
-    """head and shoulders, waving, cut along the heart's edge as the game's pictures are, with their light rim"""
-    m = Model(path); n, ss = 128, 4
+def love(path, f=1, at=.29, half=.79, hx=36, hy=47, pitch=8, yaw=0):
+    """head and shoulders with the racket, inside the heart: cut along its lower left edge as the game's pictures are,
+    with their light rim. f: the picture f times as large (for the texture pack)"""
+    m = Model(path); n = 128 * f; ss = 4 if f == 1 else 2
     a = 're_pc02_gu_set'
-    m.pose(a, m.anims[a][0] * .7)
+    m.pose(a, m.anims[a][0] * at)
     h = m.bone('Bip01Head')[12:15]
-    half = .47; px = 2 * half / n
-    c = (h[0] + (64 - 43) * px, h[1] + (64 - 44) * px, h[2])
-    big = m.render((n * ss, n * ss), c, half, yaw=0, pitch=16, ss=1, expr={'smile_mouth': .6, 'joy_mouth': .4, 'sorrow_eye': 1})
-    big = bytearray(big); N = n * ss
-    for y in range(N):   # nothing below the slanted line, nothing right of the heart's middle
-        for x in range(N):
-            if y / ss > 43 + .975 * x / ss or x / ss > 76: big[4 * (y * N + x) + 3] = 0
+    px = 2 * half / 128
+    c = (h[0] + (64 - hx) * px, h[1] + (64 - hy) * px, h[2])
+    N = n * ss; q = f * ss
+    big = bytearray(m.render((N, N), c, half, yaw=yaw, pitch=pitch, ss=1, expr={'smile_mouth': .6, 'joy_mouth': .4, 'sorrow_eye': 1}))
+    for y in range(N):   # the heart (124x114 from 0, 0): nothing below its slanted edges
+        x0 = max(0, int((y / q - 43) / .975 * q)); x1 = min(N, int((62 + (103 - y / q) / 1.03) * q))
+        if x1 <= x0: big[4 * y * N:4 * (y + 1) * N] = bytes(4 * N); continue
+        for x in range(x0): big[4 * (y * N + x) + 3] = 0
+        for x in range(x1, N): big[4 * (y * N + x) + 3] = 0
     fig = down(big, N, N, ss)
+    al = [fig[4 * i + 3] for i in range(n * n)]
+    if f > 1: al = [sum(al[(y * f + j) * n + x * f + i] for j in range(f) for i in range(f)) // (f * f) for y in range(128) for x in range(128)]
+    rim = [0] * (128 * 128)   # light grey behind the figure, always worked out at 128
+    disc = [(dx, dy, 1 - max(0, (dx * dx + dy * dy) ** .5 - 1) / 2.6) for dy in range(-3, 4) for dx in range(-3, 4) if dx * dx + dy * dy <= 9]
+    for y in range(128):
+        for x in range(128):
+            if y > 41 + .975 * x: continue
+            rim[y * 128 + x] = .85 * max(al[(y + dy) * 128 + x + dx] * w for dx, dy, w in disc if 0 <= x + dx < 128 and 0 <= y + dy < 128)
     out = bytearray(fig)
     for y in range(n):
+        v = min(127, max(0, (y + .5) / f - .5)); y0 = int(v); v -= y0; y1 = min(127, y0 + 1)
         for x in range(n):
-            i = 4 * (y * n + x); al = fig[i + 3]
-            if al > 250 or y > 41 + .975 * x: continue
-            g = 0
-            for dy in range(-3, 4):
-                for dx in range(-3, 4):
-                    r = dx * dx + dy * dy
-                    if r <= 9 and 0 <= x + dx < n and 0 <= y + dy < n: g = max(g, fig[4 * ((y + dy) * n + x + dx) + 3] * (1 - max(0, r ** .5 - 1) / 2.6))
-            g = g * .85; t = al + g * (255 - al) / 255   # light grey behind the figure
+            i = 4 * (y * n + x); a0 = fig[i + 3]
+            if a0 > 250: continue
+            u = min(127, max(0, (x + .5) / f - .5)); x0 = int(u); u -= x0; x1 = min(127, x0 + 1)
+            g = (rim[y0 * 128 + x0] * (1 - u) + rim[y0 * 128 + x1] * u) * (1 - v) + (rim[y1 * 128 + x0] * (1 - u) + rim[y1 * 128 + x1] * u) * v
+            t = a0 + g * (255 - a0) / 255
             if t < 1: continue
-            for k in range(3): out[i + k] = int((fig[i + k] * al + 232 * (t - al)) / t)
+            for k in range(3): out[i + k] = int((fig[i + k] * a0 + 232 * (t - a0)) / t)
             out[i + 3] = int(t)
     return bytes(out)
-
 
 def scale(px, w, h, W, H):
     out = bytearray()

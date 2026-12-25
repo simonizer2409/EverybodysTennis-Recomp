@@ -61,6 +61,8 @@ void hook_aspect(struct Ctx *c);  // native patches (patches.c, tools/recomp.py 
 void hook_aspect_x(struct Ctx *c);
 void aspect_set(float ratio);
 void hook_motion(struct Ctx *c);  // --trace-motion (patches.c)
+void hook_portrait(int on);       // the game reads back what it draws (render.c)
+void ps2char_portrait(uint32_t player, uint32_t px, uint32_t depth);  // ps2char.c
 typedef struct { int32_t mot[2]; uint32_t data[2]; int loop[2]; float weight[2], time[2]; float m[16]; } PlayerAnim;
 void player_seen(uint32_t obj);
 uint32_t player_obj(int i);                     // players met by hook_motion, 0 = none

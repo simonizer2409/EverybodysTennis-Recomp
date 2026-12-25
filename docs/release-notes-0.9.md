@@ -1,25 +1,27 @@
-# Everybody's Tennis Recomp 0.8.2
+# Everybody's Tennis Recomp 0.9
 
 [Deutsch](#deutsch)
 
 > **No game data is included.** You need an image of your own European disc (**UCES01420**).
 
-## What's new since 0.7
+## What's new since 0.8.2
 
 ### Windows and Android
-- **Texture packs.** The game can show finer textures from a pack: a folder `UCES01420` with
-  KTX2 pictures, the same format as in PPSSPP. A switch in the settings turns them on and off
-  - **Windows:** put the pack into `textures` in the install folder, or choose any other folder:
-    *Settings → Video → Folder for texture packs*
-  - **Android:** choose the folder in the app: *Settings → Texture pack → Choose folder*. The app only reads it, nothing is
-    copied
-  - **A finished pack is available:** [Everybody's Tennis HD Textures](https://github.com/simonizer2409/EverybodysTennis-texture-pack/releases/latest), redesigned
-    courts and outfits, 4x the original size, with Jun. It is not part of the setup and also works in PPSSPP
-- **Clearer sound in matches.** Music and voices no longer sound scratchy
+- **Faces in the score display.** The round pictures beside the names and in the panel after each game were empty. They now
+  show the players, in singles, doubles and two-player mode. Jun has her own face from the PS2 version
+- **Multiplayer menu:** cancelling the search for rooms no longer crashes the game. (There is still no wireless play.)
+- **Jun:**
+  - After a match with her, the opponent selection shows the right faces again
+  - Amorette as an opponent is no longer called "Jun"
+  - Her picture on the loyalty screen now stays inside the heart. If Jun is already set up, select the image of your PS2 disc
+    once more when you update; otherwise the old picture stays
+
+The matching texture pack is version 1.1: [Everybody's Tennis HD Textures](https://github.com/simonizer2409/EverybodysTennis-texture-pack/releases/latest).
+Version 1.0 keeps working.
 
 ## Install or update on Windows
 
-1. Download `EverybodysTennisRecomp-Setup-0.8.2.exe`.
+1. Download `EverybodysTennisRecomp-Setup-0.9.exe`.
 2. Run it, tick **Windows** and select your disc image (`.iso` or `.chd`). Windows may warn because the setup is not
    signed: **More info → Run anyway**.
 3. Optional: select the image of your PS2 disc (`.iso` or `.chd`) for Jun.
@@ -77,22 +79,24 @@ The checksum of the setup is in `SHA256SUMS.txt`.
 
 > **Es sind keine Spieldaten enthalten.** Du brauchst ein Abbild deiner eigenen europäischen Disc (**UCES01420**).
 
-## Neu seit 0.7
+## Neu seit 0.8.2
 
 ### Windows und Android
-- **Texturpakete.** Das Spiel kann feinere Texturen aus einem Paket zeigen: ein Ordner `UCES01420` mit
-  KTX2-Bildern, dasselbe Format wie in PPSSPP. Ein Schalter in den Einstellungen macht sie an und aus
-  - **Windows:** Das Paket nach `textures` im Installationsordner legen oder einen anderen Ordner wählen:
-    *Einstellungen → Bild → Ordner für Texturpakete*
-  - **Android:** Den Ordner in der App wählen: *Einstellungen → Texturpaket → Ordner auswählen*. Die App liest ihn nur,
-    kopiert wird nichts
-  - **Ein fertiges Paket gibt es schon:** [Everybody's Tennis HD-Texturen](https://github.com/simonizer2409/EverybodysTennis-texture-pack/releases/latest), mit neu
-    gestalteten Plätzen und Outfits, 4-fache Originalgröße, auch für Jun. Es ist nicht im Setup enthalten und läuft auch in PPSSPP
-- **Klarerer Ton im Match.** Musik und Stimmen klingen nicht mehr kratzig
+- **Gesichter in der Match-Anzeige.** Die runden Bilder neben den Namen und in der Tafel nach jedem Spiel waren leer. Jetzt
+  zeigen sie die Spieler, im Einzel, im Doppel und im Zwei-Spieler-Modus. Jun hat ihr eigenes Gesicht aus der PS2-Fassung
+- **Mehrspieler-Menü:** Das Abbrechen der Raumsuche lässt das Spiel nicht mehr abstürzen. (Spielen über WLAN gibt es weiterhin nicht.)
+- **Jun:**
+  - Nach einem Match mit ihr zeigt die Gegnerauswahl wieder die richtigen Gesichter
+  - Amorette als Gegnerin heißt nicht mehr „Jun“
+  - Ihr Bild auf dem Loyalitätsbildschirm bleibt jetzt im Herz. Ist Jun schon eingerichtet, wähle beim Update das Abbild deiner
+    PS2-Disc noch einmal aus, sonst bleibt das alte Bild
+
+Das passende Texturpaket ist Version 1.1: [Everybody's Tennis HD-Texturen](https://github.com/simonizer2409/EverybodysTennis-texture-pack/releases/latest).
+Version 1.0 läuft weiterhin.
 
 ## Auf Windows installieren oder aktualisieren
 
-1. `EverybodysTennisRecomp-Setup-0.8.2.exe` herunterladen.
+1. `EverybodysTennisRecomp-Setup-0.9.exe` herunterladen.
 2. Starten, **Windows** ankreuzen und dein Spielabbild (`.iso` oder `.chd`) wählen. Windows warnt eventuell, weil das
    Setup nicht signiert ist: **Weitere Informationen → Trotzdem ausführen**.
 3. Optional: das Abbild deiner PS2-Disc (`.iso` oder `.chd`) für Jun wählen.

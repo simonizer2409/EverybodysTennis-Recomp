@@ -1351,7 +1351,7 @@ void ps2char_save(uint32_t buf, uint32_t size, const char *dir) {
 typedef struct { uint32_t tw, th, fmt, hash; int32_t u, v, w, h, costume; uint32_t pw, ph; } PicH;
 typedef struct { PicH h; uint32_t addr; } Pic;
 #define PIC_BASE 0x0B790000u  // below ICON2_BASE
-#define PIC_END  0x0B7E0000u
+#define PIC_END  0x0B7DFFF0u  // 16 bytes behind it: "Amorette" (ps2sel_ov_text)
 #define NAME_BASE 0x0B788000u  // the select's names with hers (name_sheet), 32 KB below PIC_BASE
 static Pic g_pic[16];
 static int g_npic, g_pic_costume = -2;
@@ -1381,7 +1381,7 @@ static void pics_load(void) {
 }
 // Her name: the game's lists of names (loaded text: the overview's "...Colin\0Amorette\0Toshi...", another
 // one for the select's panel) get "Jun" in place of every "Amorette" standing alone, while Jun is shown
-// (PS2 page) or chosen; a computer opponent playing as Amorette is then called Jun as well
+// (PS2 page) or chosen; the real Amorette's panel in the overview gets her name back (ps2sel_ov_text)
 static uint32_t g_name_at[8];
 static int g_nname;
 static void name_update(void) {
@@ -1405,6 +1405,31 @@ static void name_update(void) {
     static int was = -1;
     if (was != jun) { was = jun; log_msg("ps2sel: the name is %s now", jun ? "Jun" : "Amorette"); }
     for (int i = 0; i < g_nname; i++) memcpy(ADDR(g_name_at[i]), jun ? "Jun\0" : "Amor", 4);
+    // the match setup copied a computer opponent's name (+228) from the list while it said Jun: the real Amorette
+    if (!sel_on() && J.players)
+        for (int n = 1; n < (RD8(0x08B520F0u) ? 4 : 2); n++) {
+            uint32_t e = 0x08B51B70u + 288 * n;
+            if ((J.players >> n & 1) || RD16(e + 24) != 5 || !RD8(e + 224) || memcmp(ADDR(e + 228), "Jun", 4)) continue;
+            memcpy(ADDR(e + 228), "Amorette", 9);
+            log_msg("ps2sel: player %d of the match is Amorette", n + 1);
+        }
+}
+// versus.c: the overview builds the panel of a slot, then sets its texts (+248: the string). The real Amorette is
+// another player than Jun there, but both names come from the same list: hers gets a string of its own
+static int g_ov_slot;
+void ps2sel_ov_panel(int slot) {  // 0, 1 the player's side, 2, 3 the other one; the opponent in singles is player 2
+    g_ov_slot = slot == 2 && !RD8(0x08B520F0u) ? 1 : slot;
+}
+void ps2sel_ov_text(uint32_t obj) {
+    if (!g_ov || sel_on() || !J.players || g_ov_slot < 0 || g_ov_slot > 3 || (J.players >> g_ov_slot & 1)) return;
+    uint32_t t = guest_ok(obj + 251) ? RD32(obj + 248) : 0;
+    for (int i = 0; i < g_nname; i++) {
+        if (t != g_name_at[i]) continue;
+        memcpy(ADDR(PIC_END), "Amorette", 9);
+        WR32(obj + 248, PIC_END);
+        log_msg("ps2sel: overview: slot %d is Amorette", g_ov_slot);
+        return;
+    }
 }
 // sas.c: a sound about to play. While Jun is shown or chosen, a sound of Amorette's that has one of Jun's in
 // bin/ps2/voice/sas.bin (tools/ps2/jun_voice.py: 64 bytes of Amorette's sound from its second block, then
@@ -1622,14 +1647,22 @@ uint32_t ps2sel_buttons(uint32_t b, int l2, int r2) {
     return b;
 }
 
-// first vertex of a through-mode primitive, read like the GE does (no weights, normals, index)
-static int through_v0(float *x, float *y, float *u, float *v) {
+// vertex k of a through-mode primitive, read like the GE does (no weights, normals, index)
+static int through_v(int k, float *x, float *y, float *u, float *v) {
     uint32_t vt = g_ge.regs[GE_VTYPE];
     int tc = vt & 3, col = (vt >> 2) & 7, nrm = (vt >> 5) & 3, pos = (vt >> 7) & 3, wt = (vt >> 9) & 3, idx = (vt >> 11) & 3;
     if (nrm || wt || idx || !pos) return 0;
     uint32_t a = (g_ge.regs[GE_BASE] << 8 & 0x0F000000) | (g_ge.regs[GE_VADDR] & 0xFFFFFF);
-    if (!guest_ok(a)) return 0;
     int o = 0, ts = tc == 1 ? 1 : tc == 2 ? 2 : 4;
+    int cs = col == 7 ? 4 : col >= 4 ? 2 : 0, ps = pos == 1 ? 1 : pos == 2 ? 2 : 4;
+    if (k) {
+        int sz = tc ? 2 * ts : 0, al = tc ? ts : 1;
+        if (cs) { sz = ((sz + cs - 1) & ~(cs - 1)) + cs; if (cs > al) al = cs; }
+        sz = ((sz + ps - 1) & ~(ps - 1)) + 3 * ps;
+        if (ps > al) al = ps;
+        a += (uint32_t)(k * ((sz + al - 1) & ~(al - 1)));
+    }
+    if (!guest_ok(a)) return 0;
     *u = *v = 0;
     if (tc) {
         if (tc == 1) { *u = RD8(a); *v = RD8(a + 1); }
@@ -1637,15 +1670,14 @@ static int through_v0(float *x, float *y, float *u, float *v) {
         else { FReg r; r.u = RD32(a); *u = r.f; r.u = RD32(a + 4); *v = r.f; }
         o = 2 * ts;
     }
-    int cs = col == 7 ? 4 : col >= 4 ? 2 : 0;
     if (cs) o = ((o + cs - 1) & ~(cs - 1)) + cs;
-    int ps = pos == 1 ? 1 : pos == 2 ? 2 : 4;
     o = (o + ps - 1) & ~(ps - 1);
     if (ps == 1) { *x = (int8_t)RD8(a + o); *y = (int8_t)RD8(a + o + 1); }
     else if (ps == 2) { *x = (int16_t)RD16(a + o); *y = (int16_t)RD16(a + o + 2); }
     else { FReg r; r.u = RD32(a + o); *x = r.f; r.u = RD32(a + o + 4); *y = r.f; }
     return 1;
 }
+static int through_v0(float *x, float *y, float *u, float *v) { return through_v(0, x, y, u, v); }
 static int grid_slot(float x, float y, int *c, int *r) {  // x, y from the first slot's corner
     *c = (int)floorf(x / SLOT + 0.5f); *r = (int)floorf(y / SLOT + 0.5f);
     return *c >= 0 && *c < 4 && *r >= 0 && *r < 4 && fabsf(x - *c * SLOT) < 2 && fabsf(y - *r * SLOT) < 2;
@@ -1890,15 +1922,16 @@ static int pic_sprite(uint32_t data) {
     uint32_t tw = 1u << (R[GE_TEXSIZE0] & 15), th = 1u << ((R[GE_TEXSIZE0] >> 8) & 15), fmt = R[GE_TEXFORMAT] & 7;
     if (fmt != 4 && fmt != 5) return 0;
     pics_load();
-    float x, y, u, v;
+    float x, y, u, v, x1, y1, u1, v1;
     int got = 0;
     for (int i = 0; i < g_npic; i++) {
         const PicH *q = &g_pic[i].h;
         if (q->tw != tw || q->th != th || q->fmt != fmt) continue;
-        if (!got && !through_v0(&x, &y, &u, &v)) return 0;
+        if (!got && (!through_v(0, &x, &y, &u, &v) || !through_v(1, &x1, &y1, &u1, &v1))) return 0;
         got = 1;
-        // the first corner (either way round) in Amorette's part of the picture
-        if (u < q->u - 1 || u > q->u + q->w + 1 || v < q->v - 1 || v > q->v + q->h + 1) continue;
+        // the sprite's middle in Amorette's part of the picture (its corners touch the neighbours' parts)
+        float mu = (u + u1) / 2, mv = (v + v1) / 2;
+        if (mu < q->u || mu > q->u + q->w || mv < q->v || mv > q->v + q->h) continue;
         uint32_t ta = (R[GE_TEXADDR0] & 0xFFFFF0) | (R[GE_TEXBUFWIDTH0] << 8 & 0x0F000000), len = tw * th * (fmt == 4 ? 1 : 2) / 2;
         if (!guest_ok(ta) || !guest_ok(ta + len - 1)) return 0;
         static uint32_t c_at, c_len, c_flip, c_hash;  // hashed once a frame
@@ -1927,6 +1960,18 @@ static int pic_sprite(uint32_t data) {
         return 1;
     }
     return 0;
+}
+// The score display's portrait of a player (tools/recomp.py HOOKS): px is the game's copy of the head it has just
+// drawn (64x64, 5551), the depths (512 a row, the copy's corner at 208, 104) say what is background. Jun's head was
+// Amorette's there: her own face goes in, the game then cuts out the circle
+void ps2char_portrait(uint32_t player, uint32_t px, uint32_t depth) {
+    uint32_t n = guest_ok(player) && guest_ok(player + 331) ? RD32(player + 328) : 4;
+    if (n > 3 || !(J.players >> n & 1) || !J.icon || J.iconw != 64 || J.iconh != 64 || !guest_ok(px) || !guest_ok(px + 8191)) return;
+    for (uint32_t y = 0; y < 64; y++) for (uint32_t x = 0; x < 64; x++) {
+        uint32_t c = RD32(J.icon + 4 * (y * 64 + x)), v = (c >> 3 & 31) | (c >> 11 & 31) << 5 | (c >> 19 & 31) << 10;
+        WR16(px + 2 * (y * 64 + x), v);
+        WR16(depth + 2 * ((104 + y) * 512 + 208 + x), c >> 31 ? 0xFFFF : 0);
+    }
 }
 // ---------------------------------------------------------------- the story mode's clubs
 // There the figures are not match players but the game's class Avatar (its update function runs once a frame for
