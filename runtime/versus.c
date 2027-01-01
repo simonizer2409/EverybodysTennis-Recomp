@@ -113,7 +113,7 @@ static uint64_t g_seen_from, g_last_update;
 static int g_max_index;
 
 static void player_hit(Ctx *c) {
-    { void ps2sel_match(void); ps2sel_match(); }  // ps2char.c: a match runs (the menus' figures are over)
+    { void ps2sel_match(void); ps2sel_match(); extern uint64_t g_match_seen; g_match_seen = kernel_time_us(); }  // ps2char.c: a match runs (the menus' figures are over)
     if (!versus_enabled() || !g_pad2) return;
     uint32_t pl = c->r[4];
     uint64_t now = kernel_time_us();

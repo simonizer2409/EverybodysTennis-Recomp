@@ -2,6 +2,7 @@
 // glyphs. The game runs on a thread of its own; its guest threads are fibers, so Java is only called
 // from the helper thread below (Java checks the stack of its threads).
 #ifdef __ANDROID__
+#define _GNU_SOURCE  // sched_setaffinity
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +13,7 @@
 #include <android/native_window_jni.h>
 #include <dlfcn.h>
 #include <sys/prctl.h>
+#include <sched.h>
 #include <windows.h>
 #include "hle.h"
 #include "log.h"
@@ -68,6 +70,7 @@ void settings_load(void) {
     g_cfg.lower = get("video", "lowerwhenbehind", 1, 0, 1);
     g_cfg.sharp = get("video", "sharptext", 1, 0, 1);
     g_cfg.texpack = get("video", "texturepack", 1, 0, 1);
+    g_cfg.remaster = get("video", "remaster", 0, 0, 2);  // off unless asked for: heavy for phones
     g_cfg.fastload = get("general", "fastloading", 1, 0, 1);
     g_cfg.versus = get("multiplayer", "versus", 0, 0, 2);
     char lang[16];
@@ -348,6 +351,7 @@ static volatile DWORD g_cover_until;
 static volatile int g_cover;
 void platform_cover(int ms) { g_cover = ms > 0; g_cover_until = GetTickCount() + (DWORD)ms; }
 void platform_notice(const char *utf8) { (void)utf8; }
+void platform_shots_at(const char *s) { (void)s; }  // only for tests on the PC
 
 // ---------------------------------------------------------------- screen
 static pthread_mutex_t g_win_m = PTHREAD_MUTEX_INITIALIZER;
@@ -382,13 +386,53 @@ static void software_present(uint32_t fb, int stride, int fmt) {
 typedef struct Hints Hints;
 static Hints *g_hint;
 static int (*hint_report)(Hints *, int64_t);
+static int (*hint_threads)(Hints *, const int32_t *, size_t);  // Android 14
+static int32_t g_game_tid;
+extern int32_t g_helper_tid[8], g_show_tid;
+static void hint_helpers(void) {  // the threads that share the work of a picture, as soon as they run
+    static int known;
+    int32_t t[10] = { g_game_tid };
+    int n = 1;
+    for (int i = 0; i < 8; i++) { int32_t h = __atomic_load_n(&g_helper_tid[i], __ATOMIC_ACQUIRE); if (h) t[n++] = h; }
+    int32_t show = __atomic_load_n(&g_show_tid, __ATOMIC_ACQUIRE);
+    if (show) t[n++] = show;
+    if (!hint_threads || n - 1 == known) return;
+    known = n - 1;
+    int r = hint_threads(g_hint, t, (size_t)n);
+    log_msg("performance hints: %d threads%s", n, r ? ", refused" : "");
+}
+// Some phones leave the game on a middle core although their fastest cores have nothing to do. Every core whose top speed
+// is the highest one may be used; if there is only one of them, the system decides as before.
+static void fast_cores(void) {
+    static cpu_set_t fast;
+    static int n = -1, told;
+    if (n < 0) {
+        long best = 0;
+        n = 0;
+        for (int i = 0; i < 64; i++) {
+            char p[96];
+            long mhz = 0;
+            snprintf(p, sizeof(p), "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", i);
+            FILE *f = fopen(p, "r");
+            if (!f) continue;
+            if (fscanf(f, "%ld", &mhz) != 1) mhz = 0;
+            fclose(f);
+            if (mhz > best) { best = mhz; n = 0; CPU_ZERO(&fast); }
+            if (mhz && mhz == best) { CPU_SET(i, &fast); n++; }
+        }
+    }
+    if (n < 2) return;
+    int r = sched_setaffinity(0, sizeof(fast), &fast);
+    if (!told++) log_msg("game thread: on the %d fastest cores%s", n, r ? ", refused" : "");
+}
 static void hint_init(void) {
     prctl(PR_SET_TIMERSLACK, 20000ul);
     void *l = dlopen("libandroid.so", RTLD_NOW);
     void *(*mgr)(void) = (void *(*)(void))dlsym(l, "APerformanceHint_getManager");
     Hints *(*make)(void *, const int32_t *, size_t, int64_t) = (Hints *(*)(void *, const int32_t *, size_t, int64_t))dlsym(l, "APerformanceHint_createSession");
     hint_report = (int (*)(Hints *, int64_t))dlsym(l, "APerformanceHint_reportActualWorkDuration");
-    int32_t tid = gettid();
+    hint_threads = (int (*)(Hints *, const int32_t *, size_t))dlsym(l, "APerformanceHint_setThreads");
+    int32_t tid = g_game_tid = gettid();
     void *m = mgr && make && hint_report ? mgr() : NULL;
     if (m) g_hint = make(m, &tid, 1, 14000000);  // a third of the time is kept free
     log_msg("performance hints: %s", g_hint ? "on" : "not on this phone");
@@ -444,7 +488,10 @@ void platform_present(uint32_t fb, int stride, int fmt) {
     last = fb;
     DWORD now = GetTickCount();
     if (flip) frames++;
+    static uint32_t flips;
+    if (flip && ++flips % 150 == 0) fast_cores();  // not at the very start: the driver's threads would inherit it
     if (flip && g_hint) {  // work since the last picture, without waiting
+        hint_helpers();
         extern uint64_t g_idle_us;
         static uint64_t t_us, idle_us;
         static double wait_ms;
@@ -483,25 +530,27 @@ void platform_present(uint32_t fb, int stride, int fmt) {
         uint64_t idle = g_idle_us - idle0, span = (uint64_t)(now - bt0) * 1000;
         static double wait0;
         static int behind, logs, every;
-        static DWORD rest_until, rest_len = 20000;
+        static DWORD rest_until, rest_len = 8000;
         extern int g_fg_rest;
         double wait = g_vk_wait_ms - wait0;
         wait0 = g_vk_wait_ms;
-        behind = fl >= 10 && fl < 28 && span < 1300000 && !kernel_fast_loading() ? behind + 1 : 0;
+        int least = g_cfg.framegen && !g_fg_rest && !fg_failed() ? 25 : 28;  // generated pictures fill up what is missing from 25 on
+        behind = fl >= 10 && fl < least && span < 1300000 && !kernel_fast_loading() ? behind + 1 : 0;
         // generated pictures only make way when the phone has (almost) no time left; slow loading is no reason
         static int full;
         extern double g_io_wait_ms;
         static double io0;
         double io = (g_io_wait_ms - io0) * 1000;   // us
         io0 = g_io_wait_ms;
-        full = fl >= 1 && fl < 28 && span < 5000000 && !kernel_fast_loading() && idle * 100 < span * 15 && io * 10 < span ? full + 1 : 0;
+        full = fl >= 1 && fl < 25 && span < 5000000 && !kernel_fast_loading() && idle * 100 < span * 15 && io * 10 < span ? full + 1 : 0;
         if (g_debug || (behind && logs++ < 300) || ++every % 5 == 0)
             log_msg("load: %d flips, idle %d%%, waiting %d%%, lowered %d, behind %d", fl, (int)(idle * 100 / span), (int)(wait * 100000 / span), lowered, behind);
         if (g_fg_rest && (int32_t)(now - rest_until) >= 0) g_fg_rest = 0;
-        if (full >= 2 && g_cfg.framegen && !g_fg_rest) {  // the game itself comes first
+        if (full >= 2 && g_cfg.framegen && !g_fg_rest) {  // the game itself comes first; short pauses, longer only when it happens again and again
+            if (now - rest_until > 45000) rest_len = 8000;
             g_fg_rest = 1; rest_until = now + rest_len; behind = full = 0;
             log_msg("framegen: too slow here (%d pictures, idle %d%%), off for %u s", fl, (int)(idle * 100 / span), (unsigned)(rest_len / 1000));
-            if (rest_len < 160000) rest_len *= 2;
+            if (rest_len < 32000) rest_len *= 2;
         } else if (behind >= 4 && g_gpu && g_cfg.lower && !lowered && idle * 20 < span * 7) { lowered = 1; lowered_at = now; }
         else if (lowered && now - lowered_at > 5000) lowered = behind = 0;
         idle0 = g_idle_us; bt0 = now; fl = 0;
@@ -522,11 +571,11 @@ void platform_present(uint32_t fb, int stride, int fmt) {
 int platform_covered(void) { return g_cover; }
 
 // ---------------------------------------------------------------- JNI
-typedef struct { char root[512], game[512], args[1024]; } StartArg;
+typedef struct { char root[512], args[1024]; } StartArg;
 static void *game_thread(void *p) {
     StartArg *s = p;
-    char *argv[64] = { "tennis", "--root", s->root, "--game", s->game };
-    int argc = 5;
+    char *argv[64] = { "tennis", "--root", s->root };
+    int argc = 3;
     for (char *t = strtok(s->args, " "); t && argc < 63; t = strtok(NULL, " ")) argv[argc++] = t;
     argv[argc] = NULL;
     pthread_setname_np(pthread_self(), "game");
@@ -558,7 +607,7 @@ static void copy_str(JNIEnv *e, jstring s, char *d, size_t n) {
     (*e)->ReleaseStringUTFChars(e, s, c);
 }
 #define JFN(name) JNIEXPORT void JNICALL Java_de_tennisrecomp_app_Native_##name
-JFN(start)(JNIEnv *e, jclass k, jobject host, jstring root, jstring game, jint iso_fd, jint lang, jstring args) {
+JFN(start)(JNIEnv *e, jclass k, jobject host, jstring root, jint iso_fd, jint lang, jstring args) {
     (void)k;
     static int started;
     if (started) return;
@@ -569,7 +618,6 @@ JFN(start)(JNIEnv *e, jclass k, jobject host, jstring root, jstring game, jint i
     g_sys_lang = lang;
     StartArg *s = calloc(1, sizeof(*s));
     copy_str(e, root, s->root, sizeof(s->root));
-    copy_str(e, game, s->game, sizeof(s->game));
     copy_str(e, args, s->args, sizeof(s->args));
     int fds[2];
     pthread_t t;

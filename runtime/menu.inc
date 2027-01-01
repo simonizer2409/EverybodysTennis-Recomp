@@ -10,7 +10,7 @@ enum { IT_KEY = 100 };  // IT_KEY + PSP button: key binding rows
 static const int g_items_pause[] = { MI_RESUME, MI_SETTINGS, MI_KEYS, MI_RES, MI_ASPECT, MI_VERSUS, MI_QUIT, -1 };
 static const int g_items_video[] = { MI_RES, MI_ASPECT, MI_FULL, MI_SIZE, MI_SCALING, MI_FILTER,
                                      MI_MSAA, MI_FXAA, MI_ANISO, MI_UP2D, MI_SHARP,
-                                     MI_TEXPACK, MI_TEXDIR,
+                                     MI_REMASTER, MI_RMLIGHT, MI_TEXPACK, MI_TEXDIR,
                                      MI_FRAMEGEN, MI_FGLIMIT, MI_FGDLL,
                                      MI_VSYNC, MI_LOWER, MI_FASTLOAD, MI_FPS, MI_RENDERER, -1 };
 static const int g_items_color[] = { MI_BRIGHT, MI_CONTRAST, MI_SATUR, MI_BLOOM, MI_HDR, MI_HDRWHITE, MI_HDRGAMUT, MI_HDRBOOST, MI_COLRESET, -1 };
@@ -49,7 +49,7 @@ static const wchar_t *item_section(int it) {
     switch (it) {
     case MI_RES: return TR(L"Bild", L"Picture");
     case MI_MSAA: return TR(L"Qualität", L"Quality");
-    case MI_TEXPACK: return TR(L"Texturen", L"Textures");
+    case MI_REMASTER: return TR(L"Aussehen", L"Look");
     case MI_FRAMEGEN: return TR(L"Zwischenbilder", L"Generated pictures");
     case MI_VSYNC: return TR(L"Takt und Laden", L"Timing and loading");
     case MI_FPS: return TR(L"System", L"System");
@@ -67,6 +67,8 @@ static int item_toggle(int it, int *on) {
     switch (it) {
     case MI_FULL: *on = g_fullscreen; return 1;
     case MI_FXAA: *on = g_cfg.fxaa; return 1;
+    case MI_REMASTER: *on = g_cfg.remaster != 0; return 1;
+    case MI_RMLIGHT: *on = g_cfg.remaster_light; return 1;
     case MI_UP2D: *on = g_cfg.up2d; return 1;
     case MI_SHARP: *on = g_cfg.sharp; return 1;
     case MI_TEXPACK: *on = g_cfg.texpack && gpu_texpack_state(0) == 1; return 1;
@@ -120,6 +122,12 @@ static const wchar_t *item_help(int it) {
     case MI_SHARP:
         return TR(L"Zeichnet Texte des Spiels mit schärferen Kanten. Wirkt ab 2x Auflösung und nur mit der Grafikkarte. Texte, die als fertiges Bild auf der Disc liegen, ändern sich nicht.",
                   L"Draws the game's text with sharper edges. Works from 2x resolution and only with the graphics card. Text that is a finished picture on the disc does not change.");
+    case MI_REMASTER:
+        return TR(L"Sonne mit echten Schatten, plastische Oberflächen, rundere Formen, Pflanzen im Wind und Glitzern auf dem Wasser. Bisher nur auf dem Platz Laguna Beach, neue Anzeigen nur auf Deutsch. Gilt sofort. Braucht mehr Leistung. Nur mit der Grafikkarte.",
+                  L"Sun with real shadows, surfaces with depth, rounder shapes, plants in the wind and glints on the water. So far only on the Laguna Beach court; new displays only in German. Takes effect at once. Needs more power. Graphics card only.");
+    case MI_RMLIGHT:
+        return TR(L"Für schwächere Grafikkarten: derselbe Neue Look mit etwas gröberen Schatten, Spiegelungen und Rundungen. Gilt sofort. Wirkt nur, wenn der Neue Look an ist.",
+                  L"For weaker graphics cards: the same new look with slightly coarser shadows, reflections and curves. Takes effect at once. Only matters while the new look is on.");
     case MI_TEXPACK:
         return TR(L"Zeigt feinere Texturen aus dem Ordner, der darunter steht. Gilt sofort. Es ist kein Paket enthalten, du brauchst ein eigenes. Nur mit der Grafikkarte.",
                   L"Shows finer textures from the folder given below. Takes effect at once. No pack is included, you need your own. Graphics card only.");
@@ -139,8 +147,8 @@ static const wchar_t *item_help(int it) {
         return TR(L"Womit dieser Spieler spielt. Automatisch: Spieler 1 nimmt Tastatur und ersten Controller, Spieler 2 den nächsten. Mit Tastatur für beide hat jeder eigene Tasten (Spieler 2: Ziffernblock).",
                   L"What this player plays with. Automatic: player 1 takes the keyboard and the first controller, player 2 the next one. With the keyboard for both, each has own keys (player 2: number pad).");
     case MI_MSAA:
-        return TR(L"Glättet die Treppenstufen an den Kanten von Figuren und Platz. Höher braucht mehr Grafikspeicher. Ab 6x Auflösung höchstens 2x. Nur mit der Grafikkarte.",
-                  L"Smooths the jagged edges of players and court. Higher needs more video memory. At most 2x from 6x resolution. Graphics card only.");
+        return TR(L"Glättet die Treppenstufen an den Kanten von Figuren und Platz. Höher braucht mehr Grafikspeicher. Ab 6x Auflösung höchstens 2x, auf Plätzen im neuen Look höchstens 4x. Nur mit der Grafikkarte.",
+                  L"Smooths the jagged edges of players and court. Higher needs more video memory. At most 2x from 6x resolution, at most 4x on courts in the new look. Graphics card only.");
     case MI_FRAMEGEN:
         return TR(L"Berechnet zwischen zwei Bildern weitere (2x: eines, 4x: drei, 8x: sieben), dadurch wirkt die Bewegung flüssiger. Das Bild kommt etwas später an, und es kann kleine Bildfehler geben. Braucht deine eigene Lossless.dll (Programm Lossless Scaling).",
                   L"Computes more pictures between two pictures (2x: one, 4x: three, 8x: seven), so movement looks smoother. The picture arrives slightly later, and there can be small picture errors. Needs your own Lossless.dll (the program Lossless Scaling).");
@@ -289,6 +297,8 @@ static void menu_change(int dir) {
     case MI_FGLIMIT: g_cfg.fg_limit = (g_cfg.fg_limit + 4 + step) % 4; break;
     case MI_FGDLL: if (!dir) choose_dll(); break;
     case MI_TEXDIR: if (!dir) choose_textures(); break;
+    case MI_REMASTER: g_cfg.remaster = !g_cfg.remaster; break;
+    case MI_RMLIGHT: g_cfg.remaster_light = !g_cfg.remaster_light; break;
     case MI_UP2D: g_cfg.up2d = !g_cfg.up2d; break;
     case MI_HDR: g_cfg.hdr = !g_cfg.hdr; break;
     case MI_HDRWHITE: g_cfg.hdr_white = step < 0 && g_cfg.hdr_white <= 80 ? 0 : !g_cfg.hdr_white ? (step > 0 ? 80 : 0) : clampv(g_cfg.hdr_white + step * 20, 80, 400); break;

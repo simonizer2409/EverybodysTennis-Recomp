@@ -462,7 +462,7 @@ static int do_close(int fd) {
 
 // ---------------------------------------------------------------- HLE
 
-static void sceIoOpen(Ctx *c) { RET((uint32_t)do_open((const char *)ADDR(A0), A1)); }
+static void sceIoOpen(Ctx *c) { if (g_debug) log_msg("open %s", (const char *)ADDR(A0)); RET((uint32_t)do_open((const char *)ADDR(A0), A1)); }
 static void sceIoClose(Ctx *c) { RET(do_close((int)A0)); }
 static void sceIoRead(Ctx *c) { RET((uint32_t)do_read((int)A0, A1, A2)); }
 static void sceIoWrite(Ctx *c) {

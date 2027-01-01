@@ -16,7 +16,7 @@
 static int vsize(uint32_t op) { return ((op >> 7) & 1) | ((op >> 14) & 2); }  // 0..3 => 1..4 lanes
 static int nlanes(int sz) { return sz + 1; }
 
-static void vregs(int out[4], int sz, int reg) {
+static void vregs_of(int out[4], int sz, int reg) {
     int mtx = (reg >> 2) & 7, col = reg & 3, row = 0, len = 0, tr = (reg >> 5) & 1;
     switch (sz) {
     case 0: tr = 0; row = (reg >> 5) & 3; len = 1; break;
@@ -32,7 +32,7 @@ static void vregs(int out[4], int sz, int reg) {
     }
 }
 
-static void mregs(int out[16], int sz, int reg) {
+static void mregs_of(int out[16], int sz, int reg) {
     int mtx = (reg >> 2) & 7, col = reg & 3, row = 0, side = 0, tr = (reg >> 5) & 1;
     switch (sz) {
     case 1: row = (reg >> 5) & 2; side = 2; break;
@@ -48,22 +48,34 @@ static void mregs(int out[16], int sz, int reg) {
         }
 }
 
+// which registers an operand names, worked out once
+static uint8_t g_vr[4][128][4], g_mr[4][128][16];
+__attribute__((constructor)) static void reg_tables(void) {
+    for (int sz = 0; sz < 4; sz++) for (int reg = 0; reg < 128; reg++) {
+        int v[4] = { 0 }, m[16] = { 0 };
+        vregs_of(v, sz, reg);
+        mregs_of(m, sz, reg);
+        for (int i = 0; i < 4; i++) g_vr[sz][reg][i] = (uint8_t)v[i];
+        for (int i = 0; i < 16; i++) g_mr[sz][reg][i] = (uint8_t)m[i];
+    }
+}
+
 static void rd_vec(Ctx *c, float *d, int sz, int reg) {
-    int r[4]; vregs(r, sz, reg);
+    const uint8_t *r = g_vr[sz][reg];
     for (int i = 0; i < nlanes(sz); i++) d[i] = c->v[r[i]].f;
 }
 static void wr_vec_raw(Ctx *c, const float *d, int sz, int reg) {
-    int r[4]; vregs(r, sz, reg);
+    const uint8_t *r = g_vr[sz][reg];
     for (int i = 0; i < nlanes(sz); i++) c->v[r[i]].f = d[i];
 }
 static void rd_mtx(Ctx *c, float *d, int sz, int reg) {
-    int r[16]; mregs(r, sz, reg);
+    const uint8_t *r = g_mr[sz][reg];
     int n = sz + 1;
     for (int i = 0; i < n; i++)
         for (int j = 0; j < n; j++) d[j * 4 + i] = c->v[r[j * 4 + i]].f;
 }
 static void wr_mtx(Ctx *c, const float *d, int sz, int reg) {
-    int r[16]; mregs(r, sz, reg);
+    const uint8_t *r = g_mr[sz][reg];
     int n = sz + 1;
     for (int i = 0; i < n; i++)
         for (int j = 0; j < n; j++) c->v[r[j * 4 + i]].f = d[j * 4 + i];
@@ -90,7 +102,8 @@ static void rd_t(Ctx *c, float *d, int sz, int reg) { rd_vec(c, d, sz, reg); app
 
 static void wr_d(Ctx *c, float *d, int sz, int reg) {
     uint32_t p = c->vctrl[PFX_D];
-    int r[4]; vregs(r, sz, reg);
+    const uint8_t *r = g_vr[sz][reg];
+    if (!p) { for (int i = 0; i < nlanes(sz); i++) c->v[r[i]].f = d[i]; return; }
     for (int i = 0; i < nlanes(sz); i++) {
         float x = d[i];
         int sat = (p >> (i * 2)) & 3;
@@ -104,7 +117,7 @@ static void eat_pfx(Ctx *c) { c->vctrl[PFX_S] = 0xE4; c->vctrl[PFX_T] = 0xE4; c-
 
 static void wr_d_u32(Ctx *c, uint32_t *d, int sz, int reg) {
     uint32_t p = c->vctrl[PFX_D];
-    int r[4]; vregs(r, sz, reg);
+    const uint8_t *r = g_vr[sz][reg];
     for (int i = 0; i < nlanes(sz); i++)
         if (!((p >> (8 + i)) & 1)) c->v[r[i]].u = d[i];
 }
@@ -201,7 +214,7 @@ void vfpu_exec(Ctx *c, uint32_t op) {
     case 0x36: case 0x3E: {  // lv.q / sv.q
         int vt = ((op >> 16) & 0x1F) | ((op & 1) << 5);
         uint32_t addr = c->r[(op >> 21) & 31] + (int16_t)(op & 0xFFFC);
-        int r[4]; vregs(r, 3, vt);
+        const uint8_t *r = g_vr[3][vt];
         for (int i = 0; i < 4; i++) {
             if (o == 0x36) c->v[r[i]].u = RD32(addr + 4 * i);
             else WR32(addr + 4 * i, c->v[r[i]].u);
@@ -298,7 +311,7 @@ void vfpu_exec(Ctx *c, uint32_t op) {
         }
         if (grp == 1) {
             uint32_t u[4] = { 0 }, src[4];
-            int r[4]; vregs(r, sz, VS(op));
+            const uint8_t *r = g_vr[sz][VS(op)];
             for (int i = 0; i < n; i++) src[i] = c->v[r[i]].u;
             switch (sub) {
             case 0: case 1: case 2: case 3:  // vrnd*: deterministic pseudo random
@@ -381,7 +394,7 @@ void vfpu_exec(Ctx *c, uint32_t op) {
             return;
         }
         if (grp == 20) {
-            int r[4]; vregs(r, sz, VS(op));
+            const uint8_t *r = g_vr[sz][VS(op)];
             for (int i = 0; i < n; i++) d[i] = ldexpf((float)c->v[r[i]].i, -sub);
             wr_d(c, d, sz, VD(op)); eat_pfx(c);
             return;
@@ -389,7 +402,7 @@ void vfpu_exec(Ctx *c, uint32_t op) {
         if (grp == 21) {  // vcmovt / vcmovf
             int tf = (op >> 19) & 1, imm3 = (op >> 16) & 7;
             rd_s(c, s, sz, VS(op));
-            int r[4]; vregs(r, sz, VD(op));
+            const uint8_t *r = g_vr[sz][VD(op)];
             uint32_t cc = c->vctrl[CC];
             for (int i = 0; i < n; i++) {
                 int bit = imm3 < 6 ? ((cc >> imm3) & 1) : (imm3 == 6 ? ((cc >> i) & 1) : 1);
@@ -427,7 +440,7 @@ void vfpu_exec(Ctx *c, uint32_t op) {
             }
             if (((op >> 21) & 3) == 1) {  // vrot
                 int imm = (op >> 16) & 31;
-                float a; { int r[4]; vregs(r, 0, VS(op)); a = c->v[r[0]].f; }
+                float a; { const uint8_t *r = g_vr[0][VS(op)]; a = c->v[r[0]].f; }
                 float sn = vsin(a), cs = vcos(a);
                 if (imm & 16) sn = -sn;
                 int sl = (imm >> 2) & 3, cl = imm & 3;
@@ -474,7 +487,7 @@ void vfpu_exec(Ctx *c, uint32_t op) {
         }
         if (sub == 4) {  // vmscl
             rd_mtx(c, s, sz, VS(op));
-            int r[4]; vregs(r, 0, VT(op));
+            const uint8_t *r = g_vr[0][VT(op)];
             float k = c->v[r[0]].f;
             for (int i = 0; i < 16; i++) d[i] = s[i] * k;
             wr_mtx(c, d, sz, VD(op)); eat_pfx(c);

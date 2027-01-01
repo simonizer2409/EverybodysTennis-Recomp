@@ -30,13 +30,8 @@ class Ini(private val file: File) {
 }
 
 object Files {
-    /** settings, saves, log and the prepared game data */
+    /** settings, saves and log */
     fun root(c: Context): File = (c.getExternalFilesDir(null) ?: c.filesDir).also { File(it, "data").mkdirs() }
-    /** the translated game: built on this phone, otherwise one that came with the app */
-    fun game(c: Context): String {
-        val own = File(c.filesDir, "game/libgame.so")
-        return if (own.exists()) own.path else "libgame.so"
-    }
     /** the user's own copy, for generated pictures */
     fun dll(c: Context) = File(root(c), "Lossless.dll")
     /** Vulkan drivers of the user, a folder each; not on shared storage, code may not run from there */
@@ -56,11 +51,12 @@ object Files {
         @Suppress("DEPRECATION") if (android.view.Display.HdrCapabilities.HDR_TYPE_HDR10 !in h.supportedHdrTypes) return 0f
         return if (h.desiredMaxLuminance > 100f) h.desiredMaxLuminance else 600f
     }
-    fun image(c: Context) = File(root(c), "data/image.bin")
-    /** Jun from the user's PS2 disc, if the setup put her into the app: unpacked once after every installation. The
-     *  chosen costume (costume.txt) stays, and so does she when a later app comes without her. */
+    /** Jun from the user's PS2 disc: came with an app made by the Windows setup, or the folder "ps2" was imported */
+    fun ps2(c: Context) = File(root(c), "ps2")
+    /** Jun, if the setup put her into the app: unpacked once after every installation. The chosen costume (costume.txt)
+     *  stays, and so does she when a later app comes without her. */
     fun unpackPs2(c: Context) {
-        val dir = File(root(c), "ps2")
+        val dir = ps2(c)
         val mark = File(dir, "unpacked.txt")
         try {
             val stamp = c.packageManager.getPackageInfo(c.packageName, 0).lastUpdateTime.toString()

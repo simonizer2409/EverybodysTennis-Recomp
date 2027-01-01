@@ -32,6 +32,15 @@ static uint64_t hash_mem(const void *data, size_t n) {
     const uint8_t *p = (const uint8_t *)data;
     uint64_t h = 0x9E3779B97F4A7C15ull ^ (uint64_t)n;
     size_t i = 0;
+    if (n >= 64) {  // four at a time: the steps of one do not wait for the others
+        uint64_t s[4] = { h, h ^ 0x165667B19E3779F9ull, h ^ 0x85EBCA77C2B2AE63ull, h ^ 0x27D4EB2F165667C5ull };
+        for (; i + 32 <= n; i += 32) {
+            uint64_t v[4];
+            memcpy(v, p + i, 32);
+            for (int k = 0; k < 4; k++) { uint64_t x = s[k] ^ v[k] * 0x87C37B91114253D5ull; s[k] = ((x << 31) | (x >> 33)) * 0x4CF5AD432745937Full; }
+        }
+        for (int k = 0; k < 4; k++) { h ^= s[k] * 0x87C37B91114253D5ull; h = ((h << 31) | (h >> 33)) * 0x4CF5AD432745937Full; }
+    }
     for (; i + 8 <= n; i += 8) {
         uint64_t v;
         memcpy(&v, p + i, 8);
@@ -43,6 +52,17 @@ static uint64_t hash_mem(const void *data, size_t n) {
 }
 
 static void tex_decode_rows(const DS *st, int w, int y0, int y1) {
+    const TexLevel *t = &st->tex;
+    if ((t->fmt == 4 || t->fmt == 5) && st->clut32) {  // most of them; as fetch_texel, but with nothing looked up per dot
+        for (int y = y0; y < y1; y++) for (int x = 0; x < w; x++) {
+            uint32_t bx = t->fmt == 4 ? (uint32_t)x >> 1 : (uint32_t)x;
+            uint32_t at = t->swz ? t->addr + ((uint32_t)(y >> 3) * st->bpr + (bx >> 4)) * 128 + (uint32_t)(y & 7) * 16 + (bx & 15) : t->addr + (uint32_t)y * st->rowbytes + bx;
+            uint32_t i = RD8(at);
+            if (t->fmt == 4) i = x & 1 ? i >> 4 : i & 15;
+            g_tex_buf[y * w + x] = st->clut32[(((i >> st->clut_shift) & st->clut_mask) | st->clut_start) & 511];
+        }
+        return;
+    }
     const DS *old = S;
     S = st;
     for (int y = y0; y < y1; y++)
@@ -98,6 +118,14 @@ static int emit_cmd(const Cmd *c, GV *v) {
     k[3].x = bx + tx - nx; k[3].y = by + ty - ny;
     v[0] = k[0]; v[1] = k[1]; v[2] = k[2]; v[3] = k[1]; v[4] = k[3]; v[5] = k[2];
     return 6;
+}
+
+#define JOB_CMDS 512  // one part of a job over the queue
+static GV *vk_gv;
+static void vk_job_emit(int k) {
+    (void)k;
+    for (int p; (p = next_part()) * JOB_CMDS < g_ncmds;)
+        for (int i = p * JOB_CMDS; i < (p + 1) * JOB_CMDS && i < g_ncmds; i++) emit_cmd(&g_cmds[i], vk_gv + g_cmd_first[i]);
 }
 
 static const Cmd *g_draw_cmd;  // first primitive of the run

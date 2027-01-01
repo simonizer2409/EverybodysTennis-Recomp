@@ -83,7 +83,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         val drv = if (prefs.int("video", "renderer", 1) != 0) Files.driver(this, prefs.str("video", "driver", "")) else null
         if (drv != null) { Files.driverTrial(this).writeText("1"); Native.driver(drv.path, prefs.int("video", "driverdraw", 0), prefs.int("video", "driverflicker", 0) != 0); watchDriver() }
         textures = intent.getStringExtra("textures")?.let { TexturePacks(this, Uri.parse(it)) }
-        Native.start(this, root.path, Files.game(this), fd, lang, intent.getStringExtra("args") ?: "")
+        Native.start(this, root.path, fd, lang, intent.getStringExtra("args") ?: "")
         main.post(object : Runnable { override fun run() { val out = Native.fpsOut(); fpsText.text = if (out > 0) "${Native.fps()} → $out fps" else if (out < 0) tr("${Native.fps()} fps (Zwischenbilder nicht möglich)", "${Native.fps()} fps (generated pictures not possible)") else "${Native.fps()} fps"; main.postDelayed(this, 500) } })
     }
 

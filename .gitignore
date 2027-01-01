@@ -23,7 +23,7 @@ __pycache__/
 *.log
 *.pyc
 
-# Android: libgame.so holds translated game code; the signing key is private
+# Android: built libraries and copies; the signing key is private
 android/app-project/app/src/main/jniLibs/
 android/app-project/app.jks
 android/app-project/*.apk

@@ -3,8 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// -Pbasis: die App ohne Spielcode und Spieldaten, nur fuer Handys (das PC-Programm ergaenzt beides aus der eigenen Disc)
-val basis = project.hasProperty("basis")
+// Die App enthaelt keinen Spielcode und keine Spieldaten: sie uebersetzt das Spiel auf dem Handy (runtime/translate.c).
 
 android {
     namespace = "de.tennisrecomp.app"
@@ -17,9 +16,9 @@ android {
         applicationId = "de.tennisrecomp.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.9"
-        if (basis) ndk { abiFilters += "arm64-v8a" }
+        versionCode = 10
+        versionName = "1.0"
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     signingConfigs {
@@ -48,8 +47,7 @@ android {
     }
 
     buildFeatures { compose = true }
-    packaging { jniLibs { useLegacyPackaging = true; if (basis) excludes += "**/libgame.so" } }
-    if (basis) sourceSets["main"].assets.setSrcDirs(emptyList<String>())
+    packaging { jniLibs { useLegacyPackaging = true } }
 }
 
 dependencies {

@@ -24,6 +24,8 @@ typedef struct {
     int hdr_boost;    // HDR: how much brighter bright areas get, percent
     int bright, contrast, satur, bloom;  // percent: 100 = unchanged, bloom 0 = off
     int fxaa;         // edge smoothing on the finished picture (graphics card)
+    int remaster_light;  // the new look with less work for the graphics card (Windows; phones always)
+    int remaster;     // new look (remaster.inc): 0 off, 1 on where a place was prepared for it, 2 everywhere (to try; graphics card)
     int aniso;        // anisotropic filtering: 0 off, 1 2x, 2 4x, 3 8x, 4 16x (graphics card)
     int scaling;      // 0 keep aspect, 1 integer steps, 2 stretch
     int show_fps;
@@ -62,6 +64,7 @@ extern int g_gpu;
 int render_gpu_init(void *hwnd);
 void gpu_resize(int cw, int ch);
 extern int g_fg_flip, g_fg_pending, g_fg_active, g_fg_shown;  // framegen.inc
+int fg_saving(void);       // generated pictures can fill up what is left out
 int fg_due(void);          // another picture should be shown now
 extern double g_fg_hz;     // refresh rate of the screen
 void platform_fg_tick(void);

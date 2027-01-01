@@ -39,8 +39,8 @@
     X(vkCreateFramebuffer) X(vkDestroyFramebuffer) X(vkCreateGraphicsPipelines) X(vkCreatePipelineCache) X(vkGetPipelineCacheData) X(vkCreateQueryPool) X(vkCmdResetQueryPool) \
     X(vkCmdWriteTimestamp) X(vkGetQueryPoolResults) X(vkCmdPipelineBarrier) \
     X(vkCmdBeginRenderPass) X(vkCmdEndRenderPass) X(vkCmdBindPipeline) X(vkCmdBindDescriptorSets) X(vkCmdBindVertexBuffers) \
-    X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdSetBlendConstants) X(vkCmdDraw) X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) \
-    X(vkCmdCopyImage) X(vkCreateComputePipelines) X(vkDestroyPipeline) X(vkDestroyShaderModule) X(vkCmdDispatch) X(vkCmdPushConstants) X(vkCmdResolveImage) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage) X(vkCreateSwapchainKHR) \
+    X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdSetBlendConstants) X(vkCmdDraw) X(vkCmdDrawIndexed) X(vkCmdBindIndexBuffer) X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) \
+    X(vkCmdCopyImage) X(vkCmdBlitImage) X(vkCreateComputePipelines) X(vkDestroyPipeline) X(vkDestroyShaderModule) X(vkCmdDispatch) X(vkCmdPushConstants) X(vkCmdResolveImage) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage) X(vkCreateSwapchainKHR) \
     X(vkDestroySwapchainKHR) X(vkGetSwapchainImagesKHR) X(vkAcquireNextImageKHR) X(vkQueuePresentKHR)
 #define X(n) static PFN_##n p_##n;
 VK_FUNCS_I(X) VK_FUNCS_D(X)
@@ -69,6 +69,7 @@ typedef struct {
     VkFence fence;
     VkSemaphore acq;
     int pending, timed;
+    int32_t given;               // which job of vq_give
     uint64_t serial;
     VChunk ch[MAX_CHUNKS];
     int nch, curch;
@@ -89,7 +90,7 @@ static VkPhysicalDeviceLimits vk_lim;
 static int vk_dual, vk_aniso_ok, vk_compute, vk_wwf;  // vk_wwf: shaders may write pictures without naming the format
 static int vk_f16;               // shaders may use 16 bit maths
 static VkFormat vk_depth_fmt;
-static VkCommandPool vk_cpool;
+static VkCommandPool vk_cpool[4];  // one for each VFrame: one may be on its way while the next is written
 static VkDescriptorSetLayout vk_dsl;
 static VkPipelineLayout vk_pl;
 static VkPipelineCache vk_pcache;
@@ -146,8 +147,10 @@ static void vk_img_destroy(VImg *m) {
     if (m->img) p_vkDestroyImage(vkd, m->img, NULL);
     if (m->mem) p_vkFreeMemory(vkd, m->mem, NULL);
 }
+static void rm_dropped(VkImageView v);
 static void vk_trash(const VImg *m, VkFramebuffer fb) {
     VFrame *f = vk_f();
+    if (m && m->view) rm_dropped(m->view);
     if (m && m->view)  // sets with this picture must not be found again
         for (int k = 0; k < VK_FRAMES; k++)
             for (int i = 0; i < SET_HASH; i++) {
@@ -164,10 +167,33 @@ static void vk_trash(const VImg *m, VkFramebuffer fb) {
 // --debug: how long the graphics card works
 static VkQueryPool vk_qp;
 static double vk_gpu_ms;
+// and how long for each step: vk_mark("name") ends a step
+#define VK_MARKS 24
+#define VK_QUERIES (2 + VK_MARKS)
+static const char *vk_mark_name[VK_FRAMES][VK_MARKS];
+static int vk_nmark[VK_FRAMES];
+static struct { const char *name; double ms; } vk_step[VK_MARKS];
+static void vk_mark(const char *name) {
+    if (!vk_qp || !g_debug || vk_nmark[vk_fi] == VK_MARKS) return;
+    vk_mark_name[vk_fi][vk_nmark[vk_fi]] = name;
+    p_vkCmdWriteTimestamp(vk_f()->cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, vk_qp, (uint32_t)(vk_fi * VK_QUERIES + 2 + vk_nmark[vk_fi]++));
+}
+static int32_t vq_us[2];         // handing over (below), us: work, pictures
+static int vq_on = -1;
 static void vk_time_read(VFrame *f) {
-    uint64_t t[2];
-    if (f->timed && p_vkGetQueryPoolResults(vkd, vk_qp, (uint32_t)(f - vk_fr) * 2, 2, sizeof(t), t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && t[1] > t[0])
+    uint64_t t[VK_QUERIES];
+    int fi = (int)(f - vk_fr), nm = vk_nmark[fi];
+    if (f->timed && p_vkGetQueryPoolResults(vkd, vk_qp, (uint32_t)(fi * VK_QUERIES), (uint32_t)(2 + nm), sizeof(t), t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && t[1] > t[0]) {
         vk_gpu_ms += (double)(t[1] - t[0]) * vk_lim.timestampPeriod / 1e6;
+        uint64_t was = t[0];
+        for (int i = 0; i < nm; i++) {
+            int k = 0;
+            while (k < VK_MARKS - 1 && vk_step[k].name && strcmp(vk_step[k].name, vk_mark_name[fi][i])) k++;
+            vk_step[k].name = vk_mark_name[fi][i];
+            if (t[2 + i] > was) { vk_step[k].ms += (double)(t[2 + i] - was) * vk_lim.timestampPeriod / 1e6; was = t[2 + i]; }
+        }
+    }
+    vk_nmark[fi] = 0;
     f->timed = 0;
     static DWORD last;
     static uint64_t fr;
@@ -176,20 +202,107 @@ static void vk_time_read(VFrame *f) {
     double n = (double)(g_gpu_frame - fr);
     if (last && n > 0) {
         log_msg("gpu: %.2f ms per picture", vk_gpu_ms / n);
+        char line[600];
+        int at = 0;
+        for (int k = 0; k < VK_MARKS && vk_step[k].name; k++) at += snprintf(line + at, sizeof(line) - (size_t)at, " %s %.2f", vk_step[k].name, vk_step[k].ms / n);
+        if (at) log_msg("gpu steps:%s", line);
         log_msg("gpu: per picture %.1f draws, %.1f passes, %.1f new and %.1f changed textures, %.0f KB, %.1f images, %.1f sets, %.2f waits; "
                 "waiting %.2f ms for the card, %.2f for the screen, %.2f to show; %d pipelines %.0f ms", vk_st.draws / n, vk_st.passes / n, vk_st.miss / n,
                 vk_st.changed / n, vk_st.kb / n, vk_st.imgs / n, vk_st.sets / n, vk_st.waits / n, vk_st.gpu_wait / n, vk_st.acquire / n, vk_st.present / n,
                 vk_st.pipes, vk_st.pipe_ms);
+        log_msg("handing over: %.2f ms for the card, %.2f for the screen%s; jobs: %.2f ms waiting for the others", __atomic_exchange_n(&vq_us[0], 0, __ATOMIC_RELAXED) / 1e3 / n,
+                __atomic_exchange_n(&vq_us[1], 0, __ATOMIC_RELAXED) / 1e3 / n, vq_on > 0 ? ", on a thread of its own" : "", g_job_wait_us / 1e3 / n);
+        g_job_wait_us = 0;
     }
     memset(&vk_st, 0, sizeof(vk_st));
     last = now; fr = g_gpu_frame; vk_gpu_ms = 0;
+    for (int k = 0; k < VK_MARKS; k++) vk_step[k].ms = 0;
 }
+
+// ---------------------------------------------------------------- handing over
+//
+// Giving the finished work to the graphics card and the finished picture to the screen can take milliseconds (Android
+// answers slowly), and the game would stand still meanwhile. A thread of its own does it, in the same order. Nothing else
+// touches the queue; the swapchain only after vq_wait().
+typedef struct { int show; VkCommandBuffer cb[2]; VkSemaphore wait, done; VkFence fence; VkSwapchainKHR sc; uint32_t idx; } VqJob;
+#define VQ_N 16
+static VqJob vq_job[VQ_N];
+static int32_t vq_put, vq_done, vq_err, vq_shown;  // jobs so far, all counted; the first error; the last answer of the screen
+static HANDLE vq_evt, vq_evt_done;
+#define VQ_GET(x) __atomic_load_n(&(x), __ATOMIC_ACQUIRE)
+#define VQ_SET(x, v) __atomic_store_n(&(x), (v), __ATOMIC_RELEASE)
+
+static void vq_do(const VqJob *j) {
+    uint64_t t0 = kernel_time_us();
+    if (j->show) {
+        VkPresentInfoKHR pi = { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
+        pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &j->done; pi.swapchainCount = 1; pi.pSwapchains = &j->sc; pi.pImageIndices = &j->idx;
+        VkResult r = p_vkQueuePresentKHR(vkq, &pi);
+        if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) VQ_SET(vq_shown, (int32_t)r);
+    } else {
+        VkPipelineStageFlags st = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
+        si.commandBufferCount = 2; si.pCommandBuffers = j->cb;
+        if (j->wait) { si.waitSemaphoreCount = 1; si.pWaitSemaphores = &j->wait; si.pWaitDstStageMask = &st; }
+        if (j->done) { si.signalSemaphoreCount = 1; si.pSignalSemaphores = &j->done; }
+        VkResult r = p_vkQueueSubmit(vkq, 1, &si, j->fence);
+        if (r != VK_SUCCESS && !VQ_GET(vq_err)) VQ_SET(vq_err, (int32_t)r);
+    }
+    __atomic_add_fetch(&vq_us[j->show], (int32_t)(kernel_time_us() - t0), __ATOMIC_RELAXED);
+}
+#ifdef __ANDROID__
+int32_t g_show_tid;              // for platform_android.c
+#endif
+static DWORD WINAPI vq_thread(LPVOID p) {
+    (void)p;
+#ifdef __ANDROID__
+    nice(-4);
+    __atomic_store_n(&g_show_tid, (int32_t)gettid(), __ATOMIC_RELEASE);
+#endif
+    for (int32_t n = 0;; n++) {
+        while (VQ_GET(vq_put) == n) WaitForSingleObject(vq_evt, INFINITE);
+        vq_do(&vq_job[(uint32_t)n % VQ_N]);
+        VQ_SET(vq_done, n + 1);
+        SetEvent(vq_evt_done);
+    }
+    return 0;
+}
+static int vq_busy(int32_t upto) { return vq_on > 0 && VQ_GET(vq_done) - upto < 0; }  // not handed over yet
+static void vq_wait_for(int32_t upto) {
+    while (vq_busy(upto)) WaitForSingleObject(vq_evt_done, INFINITE);
+    vk_check((VkResult)VQ_GET(vq_err), "submit");
+}
+static void vq_wait(void) { vq_wait_for(vq_put); }
+static int32_t vq_give(const VqJob *j) {
+    if (vq_on < 0) {
+#ifdef __ANDROID__
+        vq_on = 1;
+#else
+        vq_on = getenv("TENNIS_SHOW_THREAD") != NULL;  // the PC answers at once
+#endif
+        if (vq_on) {
+            vq_evt = CreateEventA(NULL, FALSE, FALSE, NULL);
+            vq_evt_done = CreateEventA(NULL, FALSE, FALSE, NULL);
+            HANDLE h = CreateThread(NULL, 0, vq_thread, NULL, 0, NULL);
+            if (!h) vq_on = 0;
+            else SetThreadPriority(h, THREAD_PRIORITY_ABOVE_NORMAL);
+        }
+    }
+    if (!vq_on) { vq_do(j); vk_check((VkResult)vq_err, "submit"); return 0; }
+    vq_wait_for(vq_put - VQ_N + 1);
+    vq_job[(uint32_t)vq_put % VQ_N] = *j;
+    VQ_SET(vq_put, vq_put + 1);
+    SetEvent(vq_evt);
+    return vq_put;
+}
+static void vk_idle(void) { vq_wait(); p_vkDeviceWaitIdle(vkd); }
 
 static void vk_begin(void) {
     if (vk_rec) return;
     VFrame *f = vk_f();
     if (f->pending) {
         double t = vk_ms_now();
+        vq_wait_for(f->given);
         vk_check(p_vkWaitForFences(vkd, 1, &f->fence, VK_TRUE, 5000000000ull), "waiting for a frame");
         f->pending = 0;
         t = vk_ms_now() - t;
@@ -217,8 +330,8 @@ static void vk_begin(void) {
     p_vkBeginCommandBuffer(f->cmd, &bi);
     p_vkBeginCommandBuffer(f->up, &bi);
     if (vk_qp) {
-        p_vkCmdResetQueryPool(f->up, vk_qp, (uint32_t)vk_fi * 2, 2);
-        p_vkCmdWriteTimestamp(f->up, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, vk_qp, (uint32_t)vk_fi * 2);
+        p_vkCmdResetQueryPool(f->up, vk_qp, (uint32_t)(vk_fi * VK_QUERIES), VK_QUERIES);
+        p_vkCmdWriteTimestamp(f->up, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, vk_qp, (uint32_t)(vk_fi * VK_QUERIES));
     }
     vk_rec = 1;
     vk_bound = 0;
@@ -236,20 +349,16 @@ static void vk_submit(VkSemaphore wait, VkSemaphore done, int wait_idle) {
     if (!vk_rec) return;
     VFrame *f = vk_f();
     vk_end_pass();
-    if (vk_qp) { p_vkCmdWriteTimestamp(f->cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, vk_qp, (uint32_t)vk_fi * 2 + 1); f->timed = 1; }
+    if (vk_qp) { p_vkCmdWriteTimestamp(f->cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, vk_qp, (uint32_t)(vk_fi * VK_QUERIES + 1)); f->timed = 1; }
     p_vkEndCommandBuffer(f->up);
     p_vkEndCommandBuffer(f->cmd);
-    VkCommandBuffer cb[2] = { f->up, f->cmd };
-    VkPipelineStageFlags st = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
-    si.commandBufferCount = 2; si.pCommandBuffers = cb;
-    if (wait) { si.waitSemaphoreCount = 1; si.pWaitSemaphores = &wait; si.pWaitDstStageMask = &st; }
-    if (done) { si.signalSemaphoreCount = 1; si.pSignalSemaphores = &done; }
-    vk_check(p_vkQueueSubmit(vkq, 1, &si, f->fence), "submit");
+    VqJob j = { 0, { f->up, f->cmd }, wait, done, f->fence };
+    f->given = vq_give(&j);
     f->pending = 1;
     vk_rec = 0;
     if (wait_idle) {
         double t = vk_ms_now();
+        vq_wait_for(f->given);
         vk_check(p_vkWaitForFences(vkd, 1, &f->fence, VK_TRUE, 5000000000ull), "waiting");
         f->pending = 0;
         t = vk_ms_now() - t;
@@ -458,6 +567,10 @@ static VkFramebuffer vk_get_fb(VkRenderPass p, VkImageView c, VkImageView d, int
     vk_check(p_vkCreateFramebuffer(vkd, &ci, NULL, &f->fb), "create framebuffer");
     return f->fb;
 }
+static VkFramebuffer vk_get_fb1(VkRenderPass p, VkImageView d, int n) {  // only a depth picture
+    for (int i = 0; i < vk_nfbs; i++) if (vk_fbs[i].p == p && vk_fbs[i].c == d) return vk_fbs[i].fb;
+    return vk_get_fb(p, d, 0, n, n);
+}
 static void vk_img_free(VImg *m) {
     if (!m->img) return;
     for (int i = 0; i < vk_nfbs;) {
@@ -469,6 +582,7 @@ static void vk_img_free(VImg *m) {
 }
 static int vk_in_pass(VkRenderPass p, VkFramebuffer fb, int w, int h) { return vk_pass == p && vk_pass_fb == fb && w <= vk_pass_w && h <= vk_pass_h; }
 // p: the ordinary pass; use: the one to begin, it may leave out reading the old picture
+static VkRect2D vk_part;  // only this part of the picture (its size 0: everything)
 static void vk_begin_pass(VkRenderPass p, VkRenderPass use, VkFramebuffer fb, int w, int h, int clear) {
     if (vk_in_pass(p, fb, w, h)) return;
     vk_end_pass();
@@ -476,6 +590,7 @@ static void vk_begin_pass(VkRenderPass p, VkRenderPass use, VkFramebuffer fb, in
     z[0].color.float32[3] = 1.f;
     VkRenderPassBeginInfo bi = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
     bi.renderPass = use; bi.framebuffer = fb; bi.renderArea.extent.width = (uint32_t)w; bi.renderArea.extent.height = (uint32_t)h;
+    if (vk_part.extent.width) bi.renderArea = vk_part;
 #ifdef VKTEST  // what must not be seen is magenta
     z[0].color.float32[0] = z[0].color.float32[2] = clear == 1 ? 0.f : 1.f; z[1].depthStencil.depth = 0.5f;
     clear = 2;
@@ -547,6 +662,7 @@ static VkPipeline vk_get_pipe(const VPipeKey *k) {
 }
 
 static VImg vk_copy, vk_native, vk_upimg, vk_fx, vk_white;
+static VkPipelineLayout vk_bind_pl;  // layout for vk_bind (0: the ordinary one)
 static void vk_bind(VkImageView view, VkSampler smp, VkBuffer ub, uint32_t uoff) {
     VFrame *f = vk_f();
     uint32_t h = (uint32_t)(((uintptr_t)view >> 4) * 31 ^ ((uintptr_t)smp >> 4) * 17 ^ ((uintptr_t)ub >> 4)) & (SET_HASH - 1);
@@ -585,7 +701,7 @@ static void vk_bind(VkImageView view, VkSampler smp, VkBuffer ub, uint32_t uoff)
     w[2] = w[1]; w[2].dstBinding = 2; w[2].pImageInfo = &i2;
     p_vkUpdateDescriptorSets(vkd, 3, w, 0, NULL);
 bind:
-    p_vkCmdBindDescriptorSets(f->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_pl, 0, 1, &s->set, 1, &uoff);
+    p_vkCmdBindDescriptorSets(f->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_bind_pl ? vk_bind_pl : vk_pl, 0, 1, &s->set, 1, &uoff);
 }
 
 #define BL_OFF (15u << 14)                                                     // no blending, all channels
@@ -649,8 +765,12 @@ static uint64_t vk_rt_clock;
 static int vk_ms = 1;
 #define VK_RTF VK_FORMAT_R8G8B8A8_UNORM
 
+// A place in the new look is full of thin planks, ropes and fringes: 8 samples cost twice as much there as 4 and look the
+// same. Until g_flush_id gets here there are at most 4; the other places keep what is set.
+static uint64_t vk_ms4_until;
 static int vk_ms_wanted(void) {
     int s = 1 << g_cfg.msaa;
+    if (s > 4 && g_flush_id < vk_ms4_until) s = 4;
     if (g_gpu_res_req >= 6 && s > 2) s = 2;
     VkSampleCountFlags ok = vk_lim.framebufferColorSampleCounts & vk_lim.framebufferDepthSampleCounts;
     while (s > 1 && !(ok & (VkSampleCountFlags)s)) s >>= 1;
@@ -791,13 +911,16 @@ static void vk_download_all(void) { for (int i = 0; i < MAX_VRT; i++) if (vk_rt[
 
 // ---------------------------------------------------------------- textures
 
-typedef struct {
+typedef struct VTex {
     uint64_t key, checked, used_frame, born, hash[32];  // hash: of 32 strips (vk_tex_strips)
-    int w, h, used, changed, up;
+    int w, h, used, changed, up, late;  // late: its checksums wait until it stops changing
     VImg tex, big, hd;  // hd: from a texture pack (texpack.inc)
     struct HdJob *job;
     size_t hd_size;
     int hd_tried, hd_id;  // hd_id: 1 + its place in hd_list
+    int rm_known;         // material for the remastered look (remaster.inc)
+    int ui, ui_known;     // picture of the writing over the match (remaster_ui.inc)
+    const struct RmMat *rm_mat;
 } VTex;
 #define MAX_VTEX 1024
 static VTex vk_tex[MAX_VTEX];
@@ -828,6 +951,15 @@ static int vk_tex_strips(VTex *e, const uint8_t *p, size_t bytes, int h, int *lo
 }
 static int vk_bc, vk_astc;  // compressed textures the graphics unit knows: BC7 (PC), ASTC (phones)
 #include "texpack.inc"
+// Many states share one colour table: it is hashed once. Until the pool is recycled a table in it does not change.
+static uint64_t vk_clut_hash(const uint32_t *t) {
+    static uint64_t hash[CLUT_POOL];
+    static uint32_t of[CLUT_POOL];  // epoch + 1
+    if (t < g_clut_pool[0] || t >= g_clut_pool[CLUT_POOL - 1] + 512) return hash_mem(t, 512 * 4);
+    int i = (int)((t - g_clut_pool[0]) / 512);
+    if (of[i] != g_clut_epoch + 1) { hash[i] = hash_mem(t, 512 * 4); of[i] = g_clut_epoch + 1; }
+    return hash[i];
+}
 static VTex *vk_tex_lookup(const DS *st, float *texs) {
     static const int bits[16] = { 16, 16, 16, 32, 4, 8, 16, 32, 4, 8, 8, 16, 16, 16, 16, 16 };
     int w = st->tex.w > 1024 ? 1024 : st->tex.w, h = st->tex.h > 1024 ? 1024 : st->tex.h;
@@ -835,7 +967,7 @@ static VTex *vk_tex_lookup(const DS *st, float *texs) {
     memset(&k, 0, sizeof(k));
     k.addr = st->tex.addr & 0x1FFFFFFF; k.bufw = st->tex.bufw; k.w = w; k.h = h; k.fmt = st->tex.fmt; k.swz = st->tex.swz;
     if (st->tex.fmt >= 4 && st->tex.fmt <= 7 && st->clut32) {
-        k.clut = hash_mem(st->clut32, 512 * 4);
+        k.clut = vk_clut_hash(st->clut32);
         k.cs = st->clut_shift; k.cm = st->clut_mask; k.cst = st->clut_start;
     }
     uint64_t key = hash_mem(&k, sizeof(k));
@@ -845,8 +977,11 @@ static VTex *vk_tex_lookup(const DS *st, float *texs) {
     texs[0] = 1.f / w; texs[1] = 1.f / h; texs[2] = 0; texs[3] = 0;
     VTex *e = NULL;
     int lru = -1;
-    for (int i = 0; i < MAX_VTEX; i++) {
-        if (vk_tex[i].used && vk_tex[i].key == key) { e = &vk_tex[i]; break; }
+    static uint16_t where[4096];  // where it was last time
+    uint16_t *hint = &where[(key ^ key >> 32) & 4095];
+    if (vk_tex[*hint].used && vk_tex[*hint].key == key) e = &vk_tex[*hint];
+    for (int i = 0; !e && i < MAX_VTEX; i++) {
+        if (vk_tex[i].used && vk_tex[i].key == key) { e = &vk_tex[i]; *hint = (uint16_t)i; break; }
         if (!vk_tex[i].used && lru < 0) lru = i;
     }
     if (e) {
@@ -859,10 +994,15 @@ static VTex *vk_tex_lookup(const DS *st, float *texs) {
                 vk_st.changed++;
                 if (g_debug) { static int cnt; if (cnt++ % 200 == 0) log_msg("gpu: texture %08X %dx%d bufw %d fmt %d swz %d changed, rows %d to %d", k.addr, w, h, k.bufw, k.fmt, k.swz, lo, hi); }
                 vk_big_free(e);
+                rm_dropped(e->tex.view);
+                // A picture that changes all the time and is nothing known: what it is, is looked up again when it rests.
+                int late = e->changed > 8 && e->rm_known && !e->rm_mat && !(e->ui_known && e->ui) && !e->hd.img && !e->job;
+                e->late = late ? 1 : 0;
+                if (!late) e->rm_known = e->ui_known = 0;
                 tex_decode_rows(st, w, lo, hi);
                 vk_upload(&e->tex, g_tex_buf, w, lo, hi - lo, 1);
-                hd_load(e, st, ADDR(k.addr), pitch);
-            }
+                if (!late) hd_load(e, st, ADDR(k.addr), pitch);
+            } else if (e->late && ++e->late > 4) { e->late = e->rm_known = e->ui_known = 0; hd_load(e, st, ADDR(k.addr), pitch); }
         }
         if (g_cfg.texpack && !e->hd_tried) hd_load(e, st, ADDR(k.addr), pitch);  // the switch was turned on
         if (e->job) hd_poll(e);
@@ -880,7 +1020,7 @@ static VTex *vk_tex_lookup(const DS *st, float *texs) {
     int same = old.img && old.w == w && old.h == h && e->used_frame + 2 < g_gpu_frame;
     if (!same) vk_img_free(&e->tex);
     memset(e, 0, sizeof(*e));
-    if (same) e->tex = old;
+    if (same) { e->tex = old; rm_dropped(old.view); }
     else if (!vk_img_make(&e->tex, w, h, VK_RTF, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, 1)) return NULL;
     tex_decode(st, w, h);
     vk_upload(&e->tex, g_tex_buf, w, 0, h, 1);
@@ -946,6 +1086,10 @@ static VImg *vk_resolve_texture(const DS *st, MainCB *cb, VRT *cur) {
     VTex *e = vk_tex_lookup(st, cb->texs);
     return e ? (e->hd.img && g_cfg.texpack ? &e->hd : &e->tex) : NULL;
 }
+
+static VkShaderModule vk_module(const uint32_t *code, size_t n);
+static GV *vk_gv;
+#include "remaster.inc"
 
 // ---------------------------------------------------------------- drawing a queue
 
@@ -1016,8 +1160,42 @@ static int vk_covers(const GV *v, int count, int w, int h) {
     }
     return x >= w;
 }
+static const float pl_pc[8] = { 1, 0, 0.55f, 0.45f };  // push constants of the untextured things
+static int rm_bound;  // the corners with their places in the world are bound
+// material of a run in the new look
+static int rm_sky(const DS *st) {  // the painted sky: a plain dome far away
+    const RV *v = &g_cmdr[g_draw_cmd - g_cmds].v[0];
+    float d = 0;
+    for (int k = 0; k < 3; k++) d += (v->w[k] - rm_c.cam[k]) * (v->w[k] - rm_c.cam[k]);
+    return !st->P.tex && v->n[3] == 0 && d > 150.f * 150.f;
+}
+static void rm_run(const DS *st, const RmTex *t, int si) {
+    const RmMat *m = t->mat;
+    float pc[8] = { m ? (float)m->kind : 0.f, m ? m->relief : 0.35f, m ? m->rough : 0.6f, m ? m->shine : 0.35f, m && m->shared < 2 ? m->through : 0.f };
+    if (!t->map) pc[1] = 0;
+    if (rm_cloth && (rm_plank(t) == 4 || rm_plank(t) == 5)) pc[5] = 0.85f;  // thin cloth: its folds would throw ragged shadows on themselves
+    if (rm_wood && rm_plank(t) == 8) { pc[0] = 0; pc[1] = 0.55f; pc[4] = 0; pc[6] = 0.60f; }  // straw
+    if (rm_wood && rm_plank(t) == 7) pc[6] = 0.22f;  // wood of the huts
+    if (rm_seat && rm_plank(t) > 11 && rm_plank(t) < RM_GONE) { pc[1] *= 0.45f; pc[5] = 0.30f; }  // umbrellas
+    if (rm_plank(t) == 9) pc[0] = 0.25f;  // posts reach down to the ground of the sea
+    if (m && (m->id == 0x7faf00281b2b3fc6ull || m->id == 0x947b0959a890d686ull)) { pc[4] = 0.60f; pc[5] = 0.45f; }  // surfboards: light through them keeps their colour strong from behind
+    pc[7] = !m ? (st->tex.w == 32 && st->tex.h == 64 ? 0.40f : 0.14f) : m->id == 0x23e3bdd9b3c1f886ull ? 0.75f : m->shared == 2 ? (m->through == 3 ? 0.45f : 0.14f) : 0.f;  // flat spectators, players, ball
+    VkSampler s = st->linear && g_cfg.aniso && vk_aniso_ok ? vk_aniso_sampler(si | 1) : vk_smp[si | 1];
+    rm_bind(t->map ? t->map : vk_white.view, s, rm_ao[0].view);
+    rm_push(pc);
+    vk_bind_pl = rm_pl;
+}
+#include "remaster_ui.inc"
+
 static void vk_draw_run(const DS *st, int first, int count) {
     const Pipe *p = &st->P;
+    const RmTex *rm = rm_active && g_cmdr[g_draw_cmd - g_cmds].kind == 2 && p->ztest && !p->clear ? &rm_st[g_draw_cmd->state] : NULL;
+    if (rm_active && g_cmdr[g_draw_cmd - g_cmds].kind && rm_kind(&rm_st[g_draw_cmd->state]) == 6) return;  // painted shadows
+    if (ui_now) rm = NULL;  // written words are not lit
+    int plank = rm && rm_floor ? rm_plank(rm) : 0;  // the floor: all planks at once in place of the first part of the sheet
+    if (plank && (rm_floor & 1 << plank || plank >= RM_GONE)) return;
+    // 8: as the game draws it; so are its sky and a shine without a texture that is only added to what is there
+    if (rm && (rm_kind(rm) == 8 || rm_sky(st) || (!st->P.tex && p->blend && !p->zwrite && (p->bdst & 15) == 10))) rm = NULL;
     int N = g_gpu_res;
     VRT *rt = vk_rt_get(p->fb & 0x1FFFFFFF, p->fbw ? p->fbw : 512, p->fbfmt);
     int rows = p->sy2 + 1;
@@ -1031,13 +1209,16 @@ static void vk_draw_run(const DS *st, int first, int count) {
     MainCB cb;
     memset(&cb, 0, sizeof(cb));
     VImg *tex = NULL;
-    int big = 0, textured = p->tex && !p->clear;
+    int big = 0, mine = 0, textured = p->tex && !p->clear;
     if (textured) {
         vk_tex_last = NULL;
         tex = vk_resolve_texture(st, &cb, rt);
         if (!tex) textured = 0;
+        if (textured && ui_now) tex = ui_now;
+        VImg *own = textured && vk_tex_last && vk_tex_last->rm_known ? rk_img(vk_tex_last->rm_mat) : NULL;
+        if (own) { tex = own; mine = 1; }
         const SV *v0 = &g_draw_cmd->v[0], *v1 = &g_draw_cmd->v[1];
-        if (textured && g_cfg.up2d && N > 1 && cb.texr[0] == 0.f && v0->iw == 1.f && v1->iw == 1.f && vk_tex_last && &vk_tex_last->tex == tex &&
+        if (textured && !ui_now && g_cfg.up2d && N > 1 && cb.texr[0] == 0.f && v0->iw == 1.f && v1->iw == 1.f && vk_tex_last && &vk_tex_last->tex == tex &&
             !font_is_text_texture(st->tex.addr, st->tex.bufw, st->tex.w, st->tex.h) && vk_big_texture(vk_tex_last)) {
             tex = &vk_tex_last->big;
             big = 1;
@@ -1048,6 +1229,11 @@ static void vk_draw_run(const DS *st, int first, int count) {
     VDT *dt = vk_dt_get(p->zb & 0x1FFFFFFF);
     vk_rt_ms(rt);
 
+    if (g_cfg.remaster && !g_rm_on && textured && vk_tex_last) {
+        if (!vk_tex_last->rm_known) { vk_tex_last->rm_known = 1; vk_tex_last->rm_mat = rm_mat_of(st); if (vk_tex_last->rm_mat && g_debug) log_msg("remaster: material %d seen", (int)(vk_tex_last->rm_mat - rm_mats)); }
+        if (vk_tex_last->rm_mat && !vk_tex_last->rm_mat->shared) rm_seen = g_flush_id;
+    }
+    if (g_rm_texdump && textured && vk_tex_last) rm_texdump(st, first, count);
     int src1 = 0, srcmul = 0, mask = 0;
     uint32_t blend, depth = 0;
     if (p->clear) {
@@ -1078,7 +1264,7 @@ static void vk_draw_run(const DS *st, int first, int count) {
     cb.f0[0] = textured; cb.f0[1] = p->texfunc; cb.f0[2] = p->texalpha; cb.f0[3] = p->dbl;
     cb.f1[0] = p->fog && !p->clear; cb.f1[1] = p->atest && !p->clear; cb.f1[2] = p->afunc; cb.f1[3] = p->clear;
     cb.f2[0] = p->aref; cb.f2[1] = p->amask; cb.f2[2] = src1;
-    int hd = textured && vk_tex_last && &vk_tex_last->hd == tex;
+    int hd = textured && vk_tex_last && (&vk_tex_last->hd == tex || ui_now || mine);
     // "alpha > 0": the compressed picture has specks of alpha 1 to 3 beside its edges; they would not be seen but
     // write depth, and what the game draws behind them later would be missing there
     if (hd && p->atest && p->afunc == 6 && p->aref < 8) cb.f2[0] = 8;
@@ -1107,7 +1293,13 @@ static void vk_draw_run(const DS *st, int first, int count) {
     VPipeKey k;
     memset(&k, 0, sizeof(k));
     k.pass = pass; k.samples = (uint16_t)vk_ms; k.shader = src1 ? VS_DUAL : VS_MAIN; k.blend = blend; k.depth = (uint8_t)depth;
-    VkPipeline pipe = vk_get_pipe(&k);
+    if (plank == 6) {  // the mesh: seen through, whatever the game sets
+        blend = BL_OF(VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD, mask);
+        static int told; if (!told++ && g_debug) log_msg("remaster: net blend %d src %d dst %d atest %d func %d ref %d zwrite %d zfunc %d", p->blend, p->bsrc, p->bdst, p->atest, p->afunc, p->aref, p->zwrite, p->zfunc);
+        cb.f0[0] = cb.f1[1] = 0;
+        depth &= ~(1u << 4);  // hides nothing that is drawn later
+    }
+    VkPipeline pipe = rm ? rm_pipe(pass, plank == 6 ? RMP_PLANT : plank == 4 || plank == 5 || plank == 8 || plank > 11 ? RMP_CLOTH : plank ? RMP_FLOOR : src1 ? RMP_DUAL : RMP_MAIN, vk_ms, blend, (int)depth) : vk_get_pipe(&k);
     if (pipe != vk_bound) { p_vkCmdBindPipeline(f->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe); vk_bound = pipe; }
     VkViewport vp = { 0, 0, (float)(512 * N), (float)(512 * N), 0, 1 };
     int x1 = p->sx1 < 0 ? 0 : p->sx1, y1 = p->sy1 < 0 ? 0 : p->sy1, x2 = p->sx2 > 511 ? 511 : p->sx2, y2 = p->sy2 > 511 ? 511 : p->sy2;
@@ -1117,16 +1309,65 @@ static void vk_draw_run(const DS *st, int first, int count) {
     p_vkCmdSetScissor(f->cmd, 0, 1, &sc);
     float bf[4];
     unpack_f(p->fixb | 0xFF000000u, bf);
+    if (plank) cb.texs[0] = cb.texs[1] = 1.f;
+    if (plank > 11) { cb.f1[1] = 1; cb.f1[2] = 6; cb.f2[0] = 110; cb.f2[1] = 255; }  // between the threads of the fringe there is nothing
     p_vkCmdSetBlendConstants(f->cmd, bf);
     VkBuffer vb, ub;
     VkDeviceSize vo, uo;
-    memcpy(vk_alloc(sizeof(GV) * (size_t)count, sizeof(GV), &vb, &vo), vk_gv + first, sizeof(GV) * (size_t)count);
+    if (!rm) memcpy(vk_alloc(sizeof(GV) * (size_t)count, sizeof(GV), &vb, &vo), vk_gv + first, sizeof(GV) * (size_t)count);
     memcpy(vk_alloc(sizeof(cb), vk_lim.minUniformBufferOffsetAlignment, &ub, &uo), &cb, sizeof(cb));
-    if (vb != vk_vb_bound) { VkDeviceSize zero = 0; p_vkCmdBindVertexBuffers(f->cmd, 0, 1, &vb, &zero); vk_vb_bound = vb; }
+    if (rm) {
+        if (vk_vb_bound != rm_vb || !rm_bound) {
+            VkBuffer b2[2] = { rm_vb, rm_vb };
+            VkDeviceSize o2[2] = { rm_gvo, rm_rvo };
+            p_vkCmdBindVertexBuffers(f->cmd, 0, 2, b2, o2);
+            vk_vb_bound = rm_vb;
+            rm_bound = 1;
+        }
+    } else if (vb != vk_vb_bound || rm_bound) {
+        rm_bound = 0; VkDeviceSize zero = 0; p_vkCmdBindVertexBuffers(f->cmd, 0, 1, &vb, &zero); vk_vb_bound = vb; }
     int si = (st->linear || big || hd ? 1 : 0) | (st->wrap_u ? 0 : 2) | (st->wrap_v ? 0 : 4);
+    if (rm) rm_run(st, rm, si);
+    if (plank == 6) rm_push(pl_pc);
     vk_bind(textured ? tex->view : vk_white.view, textured && st->linear && g_cfg.aniso && vk_aniso_ok ? vk_aniso_sampler(si) : vk_smp[si], ub, (uint32_t)uo);
-    p_vkCmdDraw(f->cmd, (uint32_t)count, 1, (uint32_t)(vo / sizeof(GV)), 0);
+    vk_bind_pl = 0;
+    if (plank) {
+        rm_floor |= 1 << plank;
+        if (plank < 4) fl_draw(plank - 1);
+        else if (plank > 10) se_draw(plank == 11 ? 0 : plank * 2 - 23, plank == 11 ? 1 : plank * 2 - 21);
+        else if (plank > 6) wd_draw(plank - 7, plank - 6);
+        else { int part = plank == 6 ? 3 : plank - 4; cl_draw(part, part + 1); }
+        rm_bound = 0;
+        vk_mark(plank < 4 ? "m-floor" : plank > 10 ? "m-seats" : plank > 6 ? "m-huts" : "m-cloth");
+    }
+    else p_vkCmdDraw(f->cmd, (uint32_t)count, 1, rm ? (uint32_t)first : (uint32_t)(vo / sizeof(GV)), 0);
     vk_st.draws++;
+    if (rm && rm_rock == 1 && rm->mat && rm->mat->id == RC_ID && p->zwrite) {  // with the first thing of the same stone
+        rm_rock = 2;
+        rm_pipe_bind(rm_pipe(pass, RMP_CLOTH, vk_ms, blend, (int)depth));
+        rc_draw();
+        rm_bound = 0;
+    }
+    if (rm && rm_plants == 1 && rm_solid(st, &g_cmdr[g_draw_cmd - g_cmds], rm)) {  // with the first solid thing: what is see-through comes later
+        rm_plants = 2;
+        rm_pipe_bind(rm_pipe(pass, RMP_PLANT, vk_ms, BL_OFF, 1 | VK_COMPARE_OP_GREATER_OR_EQUAL << 1 | 1 << 4));
+        MainCB pb;
+        memset(&pb, 0, sizeof(pb));
+        pb.f2[3] = cb.f2[3] & 2; pb.vp[2] = cb.vp[2];
+        rm_bind(vk_white.view, vk_smp[1], rm_ao[0].view);
+        rm_push(pl_pc);
+        rm_bind0(&pb, vk_white.view, vk_smp[1]);
+        vk_mark("picture");
+        pl_draw(0);
+        vk_mark("m-plants");
+        if (rm_floor) fl_draw(3);
+        if (rm_cloth) cl_draw(2, 3);
+        if (rm_wood) wd_draw(4, 5);
+        vk_mark("m-wood");
+        if (rm_palm) pa_draw();
+        vk_mark("m-palms");
+        rm_bound = 0;
+    }
     if (rt->has_ms) {
         rt->ss_valid = 0;
         if (rt->cols > rt->msw) rt->msw = rt->cols;
@@ -1138,23 +1379,32 @@ static void vk_draw_run(const DS *st, int first, int count) {
 static void vk_flush(void) {
     static int msaa_seen = -1;
     if (msaa_seen < 0 && g_gpu_res_req == g_gpu_res) vk_ms = vk_ms_wanted();
-    if (g_gpu_res_req != g_gpu_res || (msaa_seen >= 0 && msaa_seen != g_cfg.msaa)) vk_reset_targets();
+    if (g_gpu_res_req != g_gpu_res || (msaa_seen >= 0 && (msaa_seen != g_cfg.msaa || vk_ms != vk_ms_wanted()))) vk_reset_targets();
     msaa_seen = g_cfg.msaa;
     vk_begin();
     g_flush_id++;
     int nv = 0;
     for (int i = 0; i < g_ncmds; i++) {
         g_cmd_first[i] = nv;
-        g_cmd_count[i] = emit_cmd(&g_cmds[i], vk_gv + nv);
-        nv += g_cmd_count[i];
+        nv += g_cmd_count[i] = g_cmds[i].kind == CMD_TRI ? 3 : 6;
     }
+    if (g_ncmds > 1500) run_job(vk_job_emit);
+    else for (int i = 0; i < g_ncmds; i++) emit_cmd(&g_cmds[i], vk_gv + g_cmd_first[i]);
+    ui_begin(&nv);
+    rm_prepare(nv);
+    rm_bound = 0;
     for (int i = 0; i < g_ncmds;) {
         int st = g_cmds[i].state, j = i, cnt = 0;
-        while (j < g_ncmds && g_cmds[j].state == st) cnt += g_cmd_count[j++];
+        while (j < g_ncmds && g_cmds[j].state == st && (!rm_active || g_cmdr[j].kind == g_cmdr[i].kind)) cnt += g_cmd_count[j++];
         g_draw_cmd = &g_cmds[i];
+        if (ui_discs) ui_discs_before(i, j);
+        if (ui_run(i, j)) { i = j; continue; }
         if (cnt) vk_draw_run(&g_states[st], g_cmd_first[i], cnt);
         i = j;
     }
+    if (rm_active) vk_mark("picture");
+    rm_active = 0;
+    rm_after();
 }
 
 static int vk_block_transfer(uint32_t src, uint32_t dst, uint32_t sw, uint32_t dw, uint32_t sx, uint32_t sy,
@@ -1196,8 +1446,32 @@ static int vk_block_transfer(uint32_t src, uint32_t dst, uint32_t sw, uint32_t d
 
 // ---------------------------------------------------------------- screen
 
+// Generated pictures come as often as the screen shows them, or a little more often (60 on 59.94 Hz). A line of waiting
+// pictures that is always full would stop the graphics card before every picture, and with it the game. So the line is
+// counted: one more for each picture, one less for each turn of the screen; a generated one is only shown when there is
+// room. Reckoned with slightly longer turns, a line that is fuller than thought gets shorter again.
+static double vk_line, vk_line_t;
+static int vk_line_room(void) {
+#ifdef __ANDROID__
+    VFrame *f = vk_f();  // the oldest work still on the way: starting another picture would wait for it
+    if (!vk_rec && f->pending && (vq_busy(f->given) || p_vkGetFenceStatus(vkd, f->fence) != VK_SUCCESS)) return 0;
+#endif
+#ifndef __ANDROID__
+    double platform_refresh(void);  // ms per turn
+    static double turn, asked;
+    double now = vk_ms_now();
+    if (!g_cfg.vsync) return 1;
+    if (!turn || now - asked > 2000) { asked = now; turn = platform_refresh() * 1.002; }
+    vk_line -= (now - vk_line_t) / turn; vk_line_t = now;
+    if (vk_line < 0) vk_line = 0;
+    return vk_line < 0.3;
+#else
+    return 1;
+#endif
+}
 static void vk_sc_destroy(void) {
-    p_vkDeviceWaitIdle(vkd);
+    vk_idle();
+    VQ_SET(vq_shown, 0);
     for (uint32_t i = 0; i < vk_sc_n; i++) {
         p_vkDestroyFramebuffer(vkd, vk_sc_fb[i], NULL);
         p_vkDestroyImageView(vkd, vk_sc_view[i], NULL);
@@ -1418,10 +1692,18 @@ static VImg *vk_fxaa_pass(VImg *src, int n) {
 int g_gpu_novsync;
 static void vk_cache_save(void);
 static int vk_cache_pipes;
+static int vk_held;              // the next picture of the screen is already there (fg_room)
+static uint32_t vk_held_idx;
 #include "framegen.inc"
 
 // x, y, w, h: place in the window; w = 0: the whole window
 static void vk_present(uint32_t fb, int stride, int fmt, int x, int y, int w, int h, int filter, int cover, VImg *still) {
+    int32_t was = VQ_GET(vq_shown);  // what the screen said to the pictures before
+    if (was) {
+        VQ_SET(vq_shown, 0);
+        if (was == VK_ERROR_OUT_OF_DATE_KHR) vk_sc_old = 1;
+        else if (was == VK_ERROR_SURFACE_LOST_KHR) { vk_begin(); vk_submit(vk_held ? vk_f()->acq : 0, 0, 1); vk_held = 0; vk_surface_destroy(); }
+    }
     vk_begin();
     int n = 0, full = 0;
     static DWORD last;
@@ -1443,7 +1725,8 @@ static void vk_present(uint32_t fb, int stride, int fmt, int x, int y, int w, in
     if (g_hdr_chain) {
         int on = hdr_on();
         if (hdr_seen >= 0 && on != hdr_seen) {  // HDR was switched, or the window is on another screen now
-            vk_submit(0, 0, 1);
+            vk_submit(vk_held ? vk_f()->acq : 0, 0, 1);
+            vk_held = 0;
             vk_surface_destroy();
             vk_begin();
         }
@@ -1451,14 +1734,17 @@ static void vk_present(uint32_t fb, int stride, int fmt, int x, int y, int w, in
     }
     if (vk_vsync_made != g_cfg.vsync) vk_sc_old = 1;
     if (!vk_sc || vk_sc_old) {
-        vk_submit(0, 0, 1);
+        vk_submit(vk_held ? vk_f()->acq : 0, 0, 1);
+        vk_held = 0;
         if (!vk_sc_create()) { g_gpu_frame++; return; }
         vk_begin();
     }
     VFrame *f = vk_f();
-    uint32_t idx = 0;
+    uint32_t idx = vk_held_idx;
     double t0 = vk_ms_now();
-    VkResult r = p_vkAcquireNextImageKHR(vkd, vk_sc, 1000000000ull, f->acq, VK_NULL_HANDLE, &idx);
+    if (!vk_held) vq_wait();
+    VkResult r = vk_held ? VK_SUCCESS : p_vkAcquireNextImageKHR(vkd, vk_sc, 1000000000ull, f->acq, VK_NULL_HANDLE, &idx);
+    vk_held = 0;
     t0 = vk_ms_now() - t0;
     vk_st.acquire += t0; g_vk_wait_ms += t0;
     if (r == VK_ERROR_OUT_OF_DATE_KHR) { vk_sc_old = 1; vk_skip(); return; }
@@ -1516,13 +1802,12 @@ static void vk_present(uint32_t fb, int stride, int fmt, int x, int y, int w, in
     }
     vk_submit(f->acq, done, meas != NULL);
     if (meas) hdr_measure(meas, W, H);
-    VkPresentInfoKHR pi = { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
-    pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &done; pi.swapchainCount = 1; pi.pSwapchains = &vk_sc; pi.pImageIndices = &idx;
+    VqJob j = { 1 };
+    j.done = done; j.sc = vk_sc; j.idx = idx;
     t0 = vk_ms_now();
-    r = p_vkQueuePresentKHR(vkq, &pi);
+    vq_give(&j);
     vk_st.present += vk_ms_now() - t0;
-    if (r == VK_ERROR_OUT_OF_DATE_KHR) vk_sc_old = 1;
-    else if (r == VK_ERROR_SURFACE_LOST_KHR) vk_surface_destroy();
+    if (vk_line < 3) vk_line++;
     g_gpu_frame++;
 }
 
@@ -1701,10 +1986,10 @@ int vk_init(void) {
             pr.deviceName, vk_dual, (int)vk_depth_fmt);
     VkCommandPoolCreateInfo cpi = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
     cpi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT; cpi.queueFamilyIndex = vkqf;
-    vk_check(p_vkCreateCommandPool(vkd, &cpi, NULL, &vk_cpool), "command pool");
     for (int i = 0; i < VK_FRAMES; i++) {
         VkCommandBufferAllocateInfo ca = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
-        ca.commandPool = vk_cpool; ca.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; ca.commandBufferCount = 1;
+        vk_check(p_vkCreateCommandPool(vkd, &cpi, NULL, &vk_cpool[i]), "command pool");
+        ca.commandPool = vk_cpool[i]; ca.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; ca.commandBufferCount = 1;
         p_vkAllocateCommandBuffers(vkd, &ca, &vk_fr[i].cmd);
         p_vkAllocateCommandBuffers(vkd, &ca, &vk_fr[i].up);
         VkFenceCreateInfo fi = { VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
@@ -1719,7 +2004,7 @@ int vk_init(void) {
 #endif
     if (timing && vk_lim.timestampComputeAndGraphics) {
         VkQueryPoolCreateInfo qc = { VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO };
-        qc.queryType = VK_QUERY_TYPE_TIMESTAMP; qc.queryCount = 2 * VK_FRAMES;
+        qc.queryType = VK_QUERY_TYPE_TIMESTAMP; qc.queryCount = VK_QUERIES * VK_FRAMES;
         if (p_vkCreateQueryPool(vkd, &qc, NULL, &vk_qp) != VK_SUCCESS) vk_qp = 0;
     }
     VkDescriptorSetLayoutBinding bd[3] = { { 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, NULL },

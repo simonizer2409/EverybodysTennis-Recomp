@@ -46,15 +46,10 @@ class LauncherVm(app: Application) : AndroidViewModel(app) {
     /** what the settings show about the folder with texture packs, null: none chosen (above init, which sets it) */
     var texInfo by mutableStateOf<String?>(null); private set
 
-    init { prepare(); refresh() }
+    /** Jun is there */
+    var jun by mutableStateOf(false); private set
 
-    /** Data that came with a private build of the app. */
-    private fun prepare() {
-        Files.unpackPs2(getApplication())
-        val img = Files.image(getApplication())
-        if (img.exists()) return
-        try { getApplication<Application>().assets.open("image.bin").use { i -> img.outputStream().use { i.copyTo(it) } } } catch (_: Exception) { }
-    }
+    init { Files.unpackPs2(app); refresh() }
 
     fun refresh() {
         listDrivers()
@@ -68,9 +63,10 @@ class LauncherVm(app: Application) : AndroidViewModel(app) {
             }
         }
         isoName = isoUri()?.let { nameOf(it) } ?: File(root, "data/disc.iso").takeIf { it.canRead() }?.name
+        jun = File(Files.ps2(getApplication()), "jun.ps2c").exists()
         saves = saveDir.listFiles { f -> f.isDirectory && f.name.startsWith("UCES01420") }?.map { it.name }?.sorted() ?: emptyList()
     }
-    val ready get() = isoName != null && Files.image(getApplication()).exists()
+    val ready get() = isoName != null
 
     // ---------------------------------------------------------------- settings
     fun int(s: String, k: String, d: Int): Int { rev; return ini.int(s, k, d) }
@@ -228,6 +224,44 @@ class LauncherVm(app: Application) : AndroidViewModel(app) {
         put("video", "driver", "")
         listDrivers()
         say(tr("Treiber entfernt", "Driver removed"))
+    }
+
+    // ---------------------------------------------------------------- Jun (PS2)
+    /** The folder "ps2" the Windows setup made from the user's PS2 disc, or one it lies in. */
+    fun importJun(tree: Uri) = job {
+        val c = getApplication<Application>()
+        val cr = c.contentResolver
+        val dst = Files.ps2(c)
+        val new = File(dst.path + ".new").apply { deleteRecursively(); mkdirs() }
+        val keep = Regex("(voice/)?[a-z0-9_]+\\.(ps2c|bin)")
+        fun list(id: String): List<Triple<String, String, Boolean>> = mutableListOf<Triple<String, String, Boolean>>().also { r ->
+            cr.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, id), arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE), null, null, null)?.use { q -> while (q.moveToNext()) r += Triple(q.getString(0), q.getString(1) ?: "", q.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR) }
+        }
+        fun find(id: String, depth: Int): String? {
+            val l = list(id)
+            if (l.any { it.second == "jun.ps2c" }) return id
+            return if (depth < 2) l.filter { it.third }.firstNotNullOfOrNull { find(it.first, depth + 1) } else null
+        }
+        try {
+            val dir = find(DocumentsContract.getTreeDocumentId(tree), 0)
+                ?: return@job tr("In diesem Ordner ist Jun nicht (gesucht wird der Ordner „ps2“ mit jun.ps2c).", "Jun is not in this folder (it is the folder “ps2” with jun.ps2c).")
+            fun copy(id: String, pre: String) {
+                for ((cid, n, isDir) in list(id)) {
+                    if (isDir) { if (pre.isEmpty() && n == "voice") copy(cid, "voice/") }
+                    else if (keep.matches(pre + n)) cr.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, cid))!!.use { i ->
+                        val f = File(new, pre + n)
+                        f.parentFile!!.mkdirs()
+                        f.outputStream().use { i.copyTo(it) }
+                    }
+                }
+            }
+            copy(dir, "")
+            File(dst, "costume.txt").takeIf { it.exists() }?.copyTo(File(new, "costume.txt"), true)
+            dst.deleteRecursively()
+            require(new.renameTo(dst))
+            tr("Jun ist jetzt dabei. Du findest sie in der Figurenauswahl mit L2 oder R2.", "Jun has joined. You find her in the character select with L2 or R2.")
+        } finally { new.deleteRecursively() }
     }
 
     // ---------------------------------------------------------------- saves

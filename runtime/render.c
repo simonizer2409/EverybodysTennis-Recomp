@@ -1,5 +1,7 @@
 // Software renderer for the PSP GE: vertex decode, transform/lighting, clipping, rasterisation,
 // texturing (incl. swizzle, CLUT, DXT), alpha/depth test, blending, clear mode.
+#include <stddef.h>
+#include <stdio.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,7 +18,9 @@ static int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v
 
 // ---------------------------------------------------------------- state helpers
 
-typedef struct { float x, y, z, w; float u, v; float r, g, b, a; float fog; } Vtx;  // clip space + attrs
+typedef struct { float x, y, z, w; float u, v; float r, g, b, a; float fog; float wp[3], wn[3], base[3], lit; } Vtx;  // clip space + attrs (ps2char.c: PVtx)
+// from wp on only for the remastered look: place and normal in the world, colour before the game's light, lit: the game lights it
+static int g_rm_on;  // the remastered look collects its data (remaster.inc)
 
 static uint32_t g_clut[256 * 4];  // up to 1KB of CLUT data (as raw bytes in u32)
 static uint32_t g_clut_gen;       // bumped on every CLUT load
@@ -226,6 +230,14 @@ static void transform(const RawVtx *in, const VtxFmt *f, Vtx *o) {
         mul43(g_ge.world, p, wp, 1);
         mul43(g_ge.world, nrm, wn, 0);
         mul43(g_ge.view, wp, vp, 1);
+        if (g_rm_on) {
+            float l = sqrtf(wn[0] * wn[0] + wn[1] * wn[1] + wn[2] * wn[2]);
+            if (R(GE_REVERSENORMAL) & 1) l = -l;
+            for (int k = 0; k < 3; k++) { o->wp[k] = wp[k]; o->wn[k] = f->nrm && l != 0 ? wn[k] / l : 0; }
+            if (in->hascol) memcpy(o->base, in->col, sizeof(o->base));
+            else unpack_rgb(R(GE_MATERIALAMBIENT), o->base);
+            o->lit = R(GE_LIGHTINGENABLE) & 1;
+        }
         const float *m = g_ge.proj;
         o->x = vp[0] * m[0] + vp[1] * m[4] + vp[2] * m[8] + m[12];
         o->y = vp[0] * m[1] + vp[1] * m[5] + vp[2] * m[9] + m[13];
@@ -276,6 +288,14 @@ static void transform(const RawVtx *in, const VtxFmt *f, Vtx *o) {
 
 #include "xxhash.inc"
 
+// The compiler calls the C library for these; the round figures of the new look need them a million times per second.
+static inline float fast_minf(float a, float b) { return a < b || b != b ? a : b; }
+static inline float fast_maxf(float a, float b) { return a > b || b != b ? a : b; }
+#undef fminf
+#undef fmaxf
+#define fminf fast_minf
+#define fmaxf fast_maxf
+
 typedef struct {
     uint32_t addr, bufw;
     int w, h, fmt, swz;
@@ -310,12 +330,24 @@ typedef struct {
     uint32_t clut_id;            // its checksum in the names of texture packs (texpack.inc)
 } DS;
 static DS g_ds;
-static _Thread_local const DS *S = &g_ds;
+// What every thread has of its own, in one place: each separate variable would cost a call of the system per use (Android).
+static _Thread_local struct {
+    const DS *s;                 // S: the state being drawn with
+    struct Rec *rec;             // t_rec: where commands go instead of the queue
+    int nrm;                     // g_rm_nrm: the primitive being drawn has normals of its own; above 1: and 1 + a material of remaster_figure.inc
+    int ylo, yhi;                // t_ylo, t_yhi: rows this thread fills
+} g_own = { &g_ds, NULL, 0, 0, 1 << 20 };
+#define S g_own.s
+#define t_rec g_own.rec
+#define g_rm_nrm g_own.nrm
+#define t_ylo g_own.ylo
+#define t_yhi g_own.yhi
 
 // CLUT snapshots for queued primitives; reset after every flush
 #define CLUT_POOL 1024
 static uint32_t g_clut_pool[CLUT_POOL][512];
 static int g_clut_pool_n;
+static uint32_t g_clut_epoch;  // counts how often the pool was recycled
 static uint32_t g_clut_last_gen = 0xFFFFFFFFu, g_clut_last_fmt = 0xFFFFFFFFu;
 static uint32_t g_clut_bytes, g_clut_id_gen = 0xFFFFFFFFu, g_clut_id_cf;  // loaded last; what clut_id was made for
 static void render_flush_queue(void);
@@ -694,7 +726,6 @@ static void to_screen(const Vtx *v, SV *s, int through) {
 // The picture is cut into stripes of 8 PSP rows (8*g_res rendered rows). The threads take stripes
 // one by one, and a thread draws every queued primitive clipped to its stripe, so the per-pixel
 // order is kept. t_ylo..t_yhi is the rendered row range of the current stripe.
-static _Thread_local int t_ylo = 0, t_yhi = 1 << 20;
 static inline int own_row(int y) { return y >= t_ylo && y <= t_yhi; }
 
 static void raster_tri(const SV *a, const SV *b, const SV *c, int flat, const SV *flatv) {
@@ -974,17 +1005,51 @@ int render_compose(uint32_t fb, int stride, int fmt, uint32_t *dst) {
 enum { CMD_TRI, CMD_SPRITE, CMD_LINE };
 typedef struct { uint8_t kind, flat; uint16_t state; int16_t y0, y1; SV v[3]; SV fv; } Cmd;  // y0..y1: rows touched
 
-#define MAX_CMDS 32768
+#define MAX_CMDS 65536
 #define MAX_STATES 2048
 static Cmd *g_cmds;
+// for the remastered look, beside every triangle of the queue: its corners in the world
+typedef struct { float w[3]; int16_t n[4]; uint32_t base; } RV;  // n[3]: normals of the game (else derived)
+typedef struct { uint8_t kind; RV v[3]; } CmdR;                  // kind: 0 nothing, 1 3D, 2 and lit by the game
+static CmdR *g_cmdr;
 static DS *g_states;
 static int g_nstates;
+// what throws shadows: all triangles, also those the camera does not see
+typedef struct { float w[3], uv[2]; uint32_t col; } CastV;  // col: colour, alpha 0: far away, only for the mirror of the water
+typedef struct { DS st; int first, count; } CastG;
+#define MAX_CAST 240000
+#define MAX_CASTG 1024
+static CastV *g_cast;
+static CastG *g_castg;
+static int g_ncast, g_ncastg;
 static int g_nworkers;               // extra threads besides the GE thread
 static HANDLE g_work_evt[16], g_done_evt[16];
 static volatile LONG g_quit;
 static volatile LONG g_next_stripe;  // next stripe to take
 static int g_nstripes;
 static int g_queue_ymax;             // lowest rendered row any queued primitive touches
+
+// Work for a few of these threads that is not rasterising (the remastered look): job(k) runs on all of them at once,
+// k: which one, 0: the caller. They share it out through g_next_part.
+#define JOB_MAX 8
+static int g_njob = 5;  // threads, with the caller
+static void (*g_job)(int k);
+static volatile LONG g_next_part;
+static uint64_t g_job_wait_us;         // the caller waited for the others, for the log
+static void run_job(void (*job)(int k)) {
+    int n = g_nworkers < g_njob - 1 ? g_nworkers : g_njob - 1;
+    g_next_part = 0;
+    g_job = job;
+    for (int k = 0; k < n; k++) SetEvent(g_work_evt[k]);
+    job(0);
+    uint64_t t0 = kernel_time_us();
+    if (n > 0) WaitForMultipleObjects((DWORD)n, g_done_evt, TRUE, INFINITE);
+    g_job_wait_us += kernel_time_us() - t0;
+    g_job = NULL;
+}
+static int next_part(void) { return (int)InterlockedIncrement(&g_next_part) - 1; }
+// Triangles made by such a job wait here until they get their place in the queue.
+typedef struct Rec { Cmd *c; CmdR *r; int n, room, ymax; } Rec;
 
 static void cmd_rows(Cmd *c, int nv) {
     float lo = c->v[0].y, hi = c->v[0].y;
@@ -996,7 +1061,8 @@ static void cmd_rows(Cmd *c, int nv) {
     if (a > 4095) a = 4095;
     c->y0 = (int16_t)a;
     c->y1 = (int16_t)b;
-    if (b > g_queue_ymax) g_queue_ymax = b;
+    int *most = t_rec ? &t_rec->ymax : &g_queue_ymax;
+    if (b > *most) *most = b;
 }
 
 static void run_stripes(void) {
@@ -1022,19 +1088,28 @@ static void run_stripes(void) {
     t_yhi = 1 << 20;
 }
 
+#ifdef __ANDROID__
+int32_t g_helper_tid[JOB_MAX];  // for platform_android.c: these work on every picture too, so they need a fast core
+#endif
 static DWORD WINAPI raster_worker(LPVOID p) {
     int k = (int)(intptr_t)p;
+#ifdef __ANDROID__
+    if (k < g_njob - 1) { nice(-4); __atomic_store_n(&g_helper_tid[k], (int32_t)gettid(), __ATOMIC_RELEASE); }
+#endif
     for (;;) {
         WaitForSingleObject(g_work_evt[k], INFINITE);
         if (g_quit) return 0;
-        run_stripes();
+        if (g_job) g_job(k + 1); else run_stripes();
         SetEvent(g_done_evt[k]);
     }
 }
 
 uint64_t g_stat_flushes, g_stat_cmds, g_stat_flush_us;
 uint64_t g_stat_flush_reason[4];  // 0 list end/stall, 1 queue full, 2 render-to-texture, 3 other
+static int rb_n, rb_busy;
+static void rb_flush(void);
 static void render_flush_queue(void) {
+    if (rb_n && !rb_busy) rb_flush();
     if (g_ncmds) {
         g_stat_flushes++;
         g_stat_cmds += (uint64_t)g_ncmds;
@@ -1053,6 +1128,7 @@ static void render_flush_queue(void) {
     }
     g_queue_ymax = 0;
     g_ncmds = 0;
+    g_ncast = g_ncastg = 0;
     g_nstates = 0;
     g_ntg = 0;
     if (g_res_req != g_res) {  // new internal resolution: all shadows have to be rebuilt from VRAM
@@ -1066,6 +1142,7 @@ static void render_flush_queue(void) {
     g_pending_hi = 0;
     // recycle the CLUT pool but keep the table the current state uses
     g_clut_pool_n = 0;
+    g_clut_epoch++;
     if (g_ds.clut32) {
         memmove(g_clut_pool[0], g_ds.clut32, sizeof(g_clut_pool[0]));
         g_ds.clut32 = g_clut_pool[0];
@@ -1077,6 +1154,7 @@ void *g_render_worker0;  // for the host profiler
 static void render_start_workers(void) {
     g_cmds = malloc(sizeof(Cmd) * MAX_CMDS);
     g_states = malloc(sizeof(DS) * MAX_STATES);
+    g_cmdr = calloc(MAX_CMDS, sizeof(CmdR));
     g_mirror = calloc(1, VRAM_SPAN);
     SYSTEM_INFO si;
     GetSystemInfo(&si);
@@ -1086,6 +1164,8 @@ static void render_start_workers(void) {
     const char *env = getenv("TENNIS_RENDER_THREADS");
     if (env) { n = atoi(env) - 1; if (n < 0) n = 0; if (n > 15) n = 15; }
     g_nworkers = n;
+    env = getenv("TENNIS_JOBS");  // tests
+    if (env) { g_njob = atoi(env); if (g_njob < 1) g_njob = 1; if (g_njob > JOB_MAX) g_njob = JOB_MAX; }
     for (int k = 0; k < n; k++) {
         g_work_evt[k] = CreateEventA(NULL, FALSE, FALSE, NULL);
         g_done_evt[k] = CreateEventA(NULL, FALSE, FALSE, NULL);
@@ -1096,9 +1176,24 @@ static void render_start_workers(void) {
     log_msg("renderer: %d rasteriser threads", n + 1);
 }
 
-static Cmd *new_cmd(int kind) {
+static int rb_n, rb_busy;       // triangles that wait to be rounded (remaster_round.inc)
+static void rb_flush(void);
+static Cmd *rec_cmd(int kind) {
+    Rec *t = t_rec;
+    if (t->n == t->room) {
+        t->room = t->room ? t->room * 2 : 4096;
+        t->c = realloc(t->c, sizeof(Cmd) * (size_t)t->room);
+        t->r = realloc(t->r, sizeof(CmdR) * (size_t)t->room);
+    }
+    t->r[t->n].kind = 0;
+    Cmd *c = &t->c[t->n++];
+    c->kind = (uint8_t)kind;
+    c->state = 0;
+    return c;
+}
+static CmdR *last_cmdr(void) { return t_rec ? &t_rec->r[t_rec->n - 1] : &g_cmdr[g_ncmds - 1]; }
+static void queue_state(void) {  // g_ds becomes the newest state of the queue
     static DS last_raw;  // g_ds as it was when the newest queued state was made (before scaling)
-    if (g_ncmds >= MAX_CMDS) render_flush_queue();
     if (g_nstates == 0 || memcmp(&last_raw, &g_ds, sizeof(DS)) != 0) {
         if (g_nstates >= MAX_STATES || g_ntg + 2 > MAX_TGT) render_flush_queue();
         last_raw = g_ds;
@@ -1125,12 +1220,35 @@ static Cmd *new_cmd(int kind) {
             st->P.sx2 = p->sx2 * N + N - 1; st->P.sy2 = p->sy2 * N + N - 1;
         }
     }
+}
+static Cmd *new_cmd(int kind) {
+    if (t_rec) return rec_cmd(kind);
+    if (rb_n && !rb_busy) rb_flush();
+    if (g_ncmds >= MAX_CMDS) render_flush_queue();
+    queue_state();
     Cmd *c = &g_cmds[g_ncmds++];
     c->kind = (uint8_t)kind;
     c->state = (uint16_t)(g_nstates - 1);
+    if (g_rm_on) g_cmdr[g_ncmds - 1].kind = 0;
     return c;
 }
 
+static uint32_t rm_colour(const Vtx *v) {
+    uint32_t c = 0xFF000000u;
+    for (int k = 0; k < 3; k++) { float b = v->base[k]; c |= (uint32_t)((b < 0 ? 0 : b > 1 ? 1 : b) * 255.f + 0.5f) << 8 * k; }
+    return c;
+}
+static void rm_corner(RV *o, const Vtx *v, const Vtx *col) {
+    uint32_t c = 0xFF000000u;
+    for (int k = 0; k < 3; k++) {
+        float n = v->wn[k], b = col->base[k];
+        o->w[k] = v->wp[k];
+        o->n[k] = (int16_t)((n < -1 ? -1 : n > 1 ? 1 : n) * 32767.f);
+        c |= (uint32_t)((b < 0 ? 0 : b > 1 ? 1 : b) * 255.f + 0.5f) << 8 * k;
+    }
+    o->n[3] = 0;
+    o->base = c;
+}
 static void emit_tri(const SV *a, const SV *b, const SV *c, int flat, const SV *fv) {
     Cmd *q = new_cmd(CMD_TRI);
     q->v[0] = *a; q->v[1] = *b; q->v[2] = *c; q->fv = *fv; q->flat = (uint8_t)flat;
@@ -1138,6 +1256,7 @@ static void emit_tri(const SV *a, const SV *b, const SV *c, int flat, const SV *
     cmd_rows(q, 3);
 }
 
+#define RM_NRMW(x) (int16_t)((x) > 1 ? 32767 * (0.52f + 0.04f * ((x) - 1)) : (x) ? 32767 : 0)
 static Vtx lerpv(const Vtx *a, const Vtx *b, float t) {
     Vtx o;
     const float *pa = &a->x, *pb = &b->x;
@@ -1153,6 +1272,19 @@ static void draw_tri_clip(const Vtx *v0, const Vtx *v1, const Vtx *v2, int throu
         to_screen(v0, &s[0], 1); to_screen(v1, &s[1], 1); to_screen(v2, &s[2], 1);
         to_screen(fv, &sf, 1);
         emit_tri(&s[0], &s[1], &s[2], flat, &sf);
+        return;
+    }
+    // almost always nothing is to be cut off: no copies then
+    const Vtx *e[3] = { v0, v1, v2 };
+    if (v0->z + v0->w >= 0 && v1->z + v1->w >= 0 && v2->z + v2->w >= 0 && v0->w - 1e-4f >= 0 && v1->w - 1e-4f >= 0 && v2->w - 1e-4f >= 0) {
+        for (int k = 0; k < 3; k++) to_screen(e[k], &s[k], 0);
+        if (flat) to_screen(fv, &sf, 0);
+        emit_tri(&s[0], &s[1], &s[2], flat, flat ? &sf : &s[2]);
+        if (!g_rm_on) return;
+        CmdR *q = last_cmdr();
+        int nw = RM_NRMW(g_rm_nrm);
+        q->kind = v0->lit > 0.5f ? 2 : 1;
+        for (int k = 0; k < 3; k++) { rm_corner(&q->v[k], e[k], flat ? fv : e[k]); q->v[k].n[3] = nw; }
         return;
     }
     // culling (in screen space, after projection) is handled by the caller via winding
@@ -1175,7 +1307,14 @@ static void draw_tri_clip(const Vtx *v0, const Vtx *v1, const Vtx *v2, int throu
     }
     for (int i = 0; i < n; i++) to_screen(&in[i], &s[i], 0);
     to_screen(fv, &sf, 0);
-    for (int i = 1; i + 1 < n; i++) emit_tri(&s[0], &s[i], &s[i + 1], flat, &sf);
+    for (int i = 1; i + 1 < n; i++) {
+        emit_tri(&s[0], &s[i], &s[i + 1], flat, &sf);
+        if (!g_rm_on) continue;
+        CmdR *q = last_cmdr();
+        const Vtx *p[3] = { &in[0], &in[i], &in[i + 1] };
+        q->kind = v0->lit > 0.5f ? 2 : 1;
+        for (int k = 0; k < 3; k++) { rm_corner(&q->v[k], p[k], flat ? fv : p[k]); q->v[k].n[3] = RM_NRMW(g_rm_nrm); }
+    }
 }
 
 static int cull_tri(const Vtx *a, const Vtx *b, const Vtx *c, int through, int flip) {
@@ -1218,6 +1357,11 @@ static void dump_prim(int type, int count, const VtxFmt *f, const Vtx *v0) {
     extern uint32_t g_ge_call;
     log_msg("PRIMX call %08X vaddr %08X world %.2f %.2f %.2f bones %d", g_ge_call,
             (R(GE_BASE) << 8 & 0x0F000000) | (R(GE_VADDR) & 0xFFFFFF), g_ge.world[9], g_ge.world[10], g_ge.world[11], g_ge.bonen);
+    log_msg("PRIML lit %d lights %d%d%d%d nrm %d wt %d col %d upd %X amb %06X mamb %06X mdif %06X l0 %X dir %.2f %.2f %.2f dif %06X amb %06X fog %d %.4f %.6f %06X view %.3f %.3f %.3f | %.3f %.3f %.3f | %.3f %.3f %.3f | %.1f %.1f %.1f proj %.3f %.3f %.3f %.3f",
+            R(GE_LIGHTINGENABLE) & 1, R(0x18) & 1, R(0x19) & 1, R(0x1A) & 1, R(0x1B) & 1, f->nrm, f->wt, f->col, R(GE_MATERIALUPDATE), R(GE_AMBIENTCOLOR),
+            R(GE_MATERIALAMBIENT), R(GE_MATERIALDIFFUSE), R(0x5F), f24(R(0x63)), f24(R(0x64)), f24(R(0x65)), R(0x90), R(0x8F), g_ds.P.fog, g_ds.P.fogend, g_ds.P.fogslope, g_ds.P.fogcol,
+            g_ge.view[0], g_ge.view[1], g_ge.view[2], g_ge.view[3], g_ge.view[4], g_ge.view[5], g_ge.view[6], g_ge.view[7], g_ge.view[8], g_ge.view[9], g_ge.view[10], g_ge.view[11],
+            g_ge.proj[0], g_ge.proj[5], g_ge.proj[10], g_ge.proj[14]);
     log_msg("PRIM t%d n%d vt%06X thr%d tex%d fmt%d %dx%d @%08X func%d clut%X | blend%d %X ztest%d/%d atest%d %X clear%d | fb %08X w%d fmt%d sc %d,%d-%d,%d | v0 %.1f %.1f %.2f w%.2f uv %.2f %.2f c %.2f %.2f %.2f %.2f",
             type, count, R(GE_VTYPE), f->through, R(GE_TEXTUREMAPENABLE) & 1, R(GE_TEXFORMAT) & 15,
             1 << (R(GE_TEXSIZE0) & 15), 1 << ((R(GE_TEXSIZE0) >> 8) & 15),
@@ -1227,6 +1371,8 @@ static void dump_prim(int type, int count, const VtxFmt *f, const Vtx *v0) {
             g_ds.P.fb, g_ds.P.fbw, g_ds.P.fbfmt, g_ds.P.sx1, g_ds.P.sy1, g_ds.P.sx2, g_ds.P.sy2,
             v0->x, v0->y, v0->z, v0->w, v0->u, v0->v, v0->r, v0->g, v0->b, v0->a);
 }
+
+#include "remaster_geo.inc"
 
 static void do_prim(uint32_t data) {
     int count = data & 0xFFFF, type = (data >> 16) & 7;
@@ -1257,6 +1403,7 @@ static void do_prim(uint32_t data) {
     int flat = (R(GE_SHADEMODE) & 1) == 0;
     g_stat_prims++;
     if (g_ge_dump > 0) { g_ge_dump--; dump_prim(type, count, &f, &g_vtx[0]); }
+    if (g_rm_on && !th && !S->P.clear && rm_geo(type, count, &f, flat)) return;
     switch (type) {
     case 0:
         for (int i = 0; i < count; i++) draw_line(&g_vtx[i], &g_vtx[i], th);
@@ -1329,13 +1476,41 @@ void hook_portrait(int on) {
     memcpy(ADDR(zb + 0x200000), ADDR(zb), 512 * 272 * 2);
 }
 
+// test runs only: TENNIS_CAM="seconds:x,y,z,tx,ty,tz;..." puts the eye of the 3D pictures somewhere else, to look at things close up
+static void test_eye(void) {
+    static struct { float t, e[6]; } cam[64];
+    static int n = -1;
+    if (n < 0) {
+        n = 0;
+        for (const char *s = getenv("TENNIS_CAM"); s && *s && n < 64; n++) {
+            float *e = cam[n].e;
+            if (sscanf(s, "%f:%f,%f,%f,%f,%f,%f", &cam[n].t, e, e + 1, e + 2, e + 3, e + 4, e + 5) != 7) break;
+            s = strchr(s, ';');
+            if (s) s++;
+        }
+    }
+    if (!n) return;
+    float now = (float)(kernel_time_us() / 1e6);
+    int i = n - 1;
+    while (i >= 0 && now < cam[i].t) i--;
+    if (i < 0) return;
+    const float *e = cam[i].e;
+    float b[3] = { e[0] - e[3], e[1] - e[4], e[2] - e[5] }, l = sqrtf(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
+    for (int k = 0; k < 3; k++) b[k] /= l;
+    float r[3] = { -b[2], 0, b[0] }, rl = sqrtf(r[0] * r[0] + r[2] * r[2]);  // up is -y
+    r[0] /= rl; r[2] /= rl;
+    float u[3] = { b[1] * r[2] - b[2] * r[1], b[2] * r[0] - b[0] * r[2], b[0] * r[1] - b[1] * r[0] };
+    for (int k = 0; k < 3; k++) { g_ge.view[k * 3] = r[k]; g_ge.view[k * 3 + 1] = u[k]; g_ge.view[k * 3 + 2] = b[k]; }
+    for (int k = 0; k < 3; k++) { const float *a = k == 0 ? r : k == 1 ? u : b; g_ge.view[9 + k] = -(a[0] * e[0] + a[1] * e[1] + a[2] * e[2]); }
+}
+
 void ge_cmd(uint32_t cmd, uint32_t data, uint32_t raw) {
     (void)raw;
     switch (cmd) {
     case GE_WORLDMATRIXNUMBER: g_ge.worldn = data & 0xF; break;
     case GE_WORLDMATRIXDATA: if (g_ge.worldn < 12) g_ge.world[g_ge.worldn++] = f24(data); break;
     case GE_VIEWMATRIXNUMBER: g_ge.viewn = data & 0xF; break;
-    case GE_VIEWMATRIXDATA: if (g_ge.viewn < 12) g_ge.view[g_ge.viewn++] = f24(data); break;
+    case GE_VIEWMATRIXDATA: if (g_ge.viewn < 12) { g_ge.view[g_ge.viewn++] = f24(data); if (g_ge.viewn == 12) test_eye(); } break;
     case GE_PROJMATRIXNUMBER: g_ge.projn = data & 0xF; break;
     case GE_PROJMATRIXDATA: if (g_ge.projn < 16) g_ge.proj[g_ge.projn++] = f24(data); break;
     case GE_TGENMATRIXNUMBER: g_ge.tgenn = data & 0xF; break;

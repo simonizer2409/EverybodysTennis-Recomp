@@ -10,8 +10,8 @@
 //             [/ps2iso=<image>] [/nodesktop] [/nostartmenu] [/importsave]]
 //   Uninstall.exe [/S] [/keepsaves]
 //
-// For Android the translated code is compiled for arm64 and put into the app (base.apk, without game code)
-// together with the memory image; the app is signed with a key that belongs to this user.
+// The Android app contains no game code: it translates the program itself, on the phone. The setup only takes the
+// finished app (android\base.apk), adds Jun's data and signs it with a key that belongs to this user.
 //
 // Optional: with an image of the user's own PS2 disc of Everybody's Tennis (SCES-54535) tools/ps2 makes
 // the data for Jun as an additional character (folder ps2 next to the program, assets/ps2 in the Android app).
@@ -54,7 +54,7 @@ enum {
     S_PS2, S_PS2_OK, S_PS2_CHD, S_PS2_BAD, S_PS2_HAVE, S_PS2_FILTER, S_ST_PS2, S_ERR_PS2, S_ERR_PS2_ID,
     S_DIR_T, S_DIR, S_FREE, S_DESKTOP, S_STARTMENU, S_IMPORT, S_UPDATE, S_PICKDIR,
     S_APK_T, S_APK, S_APK_NOTE,
-    S_PROG_T, S_PROG, S_ST_EXTRACT, S_ST_CHD, S_ST_DECRYPT, S_ST_RECOMP, S_ST_COMPILE, S_ST_LINK, S_ST_COPY, S_ST_FINISH, S_ST_APK_COMPILE, S_ST_APK,
+    S_PROG_T, S_PROG, S_ST_EXTRACT, S_ST_CHD, S_ST_DECRYPT, S_ST_RECOMP, S_ST_COMPILE, S_ST_LINK, S_ST_COPY, S_ST_FINISH, S_ST_APK,
     S_DONE_T, S_DONE, S_DONE_APK, S_PLAY, S_OPEN, S_FAIL_T, S_FAIL, S_CANCELLED, S_CONFIRM_CANCEL,
     S_ERR_SPACE, S_ERR_DIR, S_ERR_PAYLOAD, S_ERR_PROC, S_ERR_RUNNING, S_ERR_WRITE, S_ERR_ISO,
     S_UN_ASK, S_UN_KEEP, S_UN_DONE, S_UN_KEPT, S_UN_NOTFOUND,
@@ -88,8 +88,8 @@ static const wchar_t *g_text[S_COUNT][2] = {
     { L"Windows – auf diesem PC installieren", L"Windows – install on this PC" },
     { L"Eigenständiges Programm für Windows 10 und 11.", L"Standalone program for Windows 10 and 11." },
     { L"Android – App (APK) für Handy oder Tablet erstellen", L"Android – build an app (APK) for a phone or tablet" },
-    { L"Für Android 10 oder neuer, 64 Bit. Die fertige App und dein Spielabbild kopierst du danach auf das Gerät.",
-      L"For Android 10 or newer, 64 bit. Afterwards you copy the finished app and your game image to the device." },
+    { L"Für Android 10 oder neuer, 64 Bit. Mit deiner PS2-Disc ist Jun gleich in der App. Ohne Jun kannst du auch die fertige APK von GitHub nehmen.",
+      L"For Android 10 or newer, 64 bit. With your PS2 disc, Jun is in the app right away. Without Jun you can also use the ready APK from GitHub." },
     { L"Dein Spiel", L"Your game" },
     { L"Wähle das Abbild deiner Everybody's Tennis-UMD (europäische Fassung, UCES01420). Unterstützt werden .iso- und .chd-Dateien.",
       L"Select the image of your Everybody's Tennis UMD (European version, UCES01420). Both .iso and .chd files work." },
@@ -136,10 +136,10 @@ static const wchar_t *g_text[S_COUNT][2] = {
     { L"Installationsordner wählen", L"Choose the install folder" },
     { L"Ordner für die Android-App", L"Folder for the Android app" },
     { L"In welchem Ordner soll die fertige App (" APK_NAME L") gespeichert werden?", L"Which folder should the finished app (" APK_NAME L") be saved to?" },
-    { L"Die fertige App enthält Teile deines Spiels – gib sie deshalb nicht weiter. "
-      L"Dein Spielabbild (.iso oder .chd) kopierst du selbst auf das Handy.",
-      L"The finished app contains parts of your game – so do not share it. "
-      L"Copy your disc image (.iso or .chd) to the phone yourself." },
+    { L"Mit Jun enthält die App Daten deiner PS2-Disc – gib sie dann nicht weiter. "
+      L"Dein PSP-Spielabbild (.iso oder .chd) kopierst du selbst auf das Handy.",
+      L"With Jun, the app contains data from your PS2 disc – do not share it then. "
+      L"Copy your PSP disc image (.iso or .chd) to the phone yourself." },
     { L"Installation läuft", L"Installing" },
     { L"Das Spiel wird jetzt auf diesem PC übersetzt. Je nach Rechner dauert das zwei bis zehn Minuten.",
       L"The game is now being translated on this PC. Depending on the computer this takes two to ten minutes." },
@@ -151,7 +151,6 @@ static const wchar_t *g_text[S_COUNT][2] = {
     { L"Erstelle das Programm …", L"Linking the program …" },
     { L"Kopiere dein Spielabbild …", L"Copying your game image …" },
     { L"Richte Verknüpfungen ein …", L"Creating shortcuts …" },
-    { L"Kompiliere für Android – Teil %d von %d …", L"Compiling for Android – part %d of %d …" },
     { L"Erstelle und signiere die Android-App …", L"Packing and signing the Android app …" },
     { L"Fertig", L"Done" },
     { L"Everybody's Tennis wurde installiert.\n\nIm Spiel öffnen Esc oder F1 die Einstellungen (Controller: Select + Start) – "
@@ -159,15 +158,15 @@ static const wchar_t *g_text[S_COUNT][2] = {
       L"Everybody's Tennis has been installed.\n\nIn the game, Esc or F1 opens the settings (controller: Select + Start) – "
       L"with resolution, picture format, language, key bindings and the two-player mode." },
     { L"Die Android-App ist fertig: " APK_NAME L"\n"
-      L"1. Kopiere die App und dein Spielabbild (.iso oder .chd) auf das Handy.\n"
+      L"1. Kopiere die App und dein PSP-Spielabbild (.iso oder .chd) auf das Handy.\n"
       L"2. Tippe die App auf dem Handy in „Dateien“ an und erlaube die Installation.\n"
       L"3. Öffne die App und wähle dort dein Spielabbild.\n"
-      L"Spätere Versionen von diesem PC lassen sich einfach darüber installieren.",
+      L"Spätere Versionen von diesem PC lassen sich darüber installieren. Ist die fertige APK von GitHub installiert, exportiere erst den Spielstand und deinstalliere sie.",
       L"The Android app is ready: " APK_NAME L"\n"
-      L"1. Copy the app and your game image (.iso or .chd) to the phone.\n"
+      L"1. Copy the app and your PSP game image (.iso or .chd) to the phone.\n"
       L"2. Tap the app in \"Files\" on the phone and allow the installation.\n"
       L"3. Open the app and choose your game image there.\n"
-      L"Later versions built on this PC simply install over it." },
+      L"Later versions made on this PC install over it. If the ready APK from GitHub is installed, export your save and uninstall it first." },
     { L"Jetzt spielen", L"Play now" },
     { L"Ordner der Android-App öffnen", L"Open the folder of the Android app" },
     { L"Installation fehlgeschlagen", L"Installation failed" },
@@ -520,15 +519,10 @@ static int fail(const wchar_t *step, const wchar_t *msg) {
     return 0;
 }
 
-// the tables of the game get other names: the runtime in libtennis.so looks them up in libgame.so
-#define R_(n) L" -Dg_" L##n L"=game_" L##n
-#define ANDROID_RENAME R_("imports") R_("num_imports") R_("functable") R_("functable_count") R_("mod_base") R_("mod_size") \
-    R_("mod_entry") R_("mod_gp") R_("mod_text_start") R_("mod_text_end")
-
-static int compile_all(int android, int from, int to) {
+static int compile_all(int from, int to) {
     wchar_t pat[MAX_PATH], objdir[MAX_PATH];
     swprintf(pat, MAX_PATH, L"%ls\\gen\\*.c", g_work);
-    swprintf(objdir, MAX_PATH, L"%ls\\%ls", g_work, android ? L"aobj" : L"obj");
+    swprintf(objdir, MAX_PATH, L"%ls\\obj", g_work);
     CreateDirectoryW(objdir, NULL);
     wchar_t (*files)[64] = malloc(256 * sizeof(*files));
     int nf = 0;
@@ -559,12 +553,7 @@ static int compile_all(int android, int from, int to) {
             wchar_t cmd[2048], base[64];
             wcsncpy(base, files[next], 63);
             base[wcslen(base) - 2] = 0;
-            if (android)
-                swprintf(cmd, 2048,
-                         L"\"%ls\\toolchain\\bin\\clang.exe\" --target=aarch64-linux-android29 --sysroot=android\\sysroot -c -O2 -std=gnu11 "
-                         L"-fno-strict-aliasing -fPIC -ffunction-sections -w %ls -Isdk\\include -Igen gen\\%ls -o aobj\\%ls.o",
-                         g_work, ANDROID_RENAME, files[next], base);
-            else swprintf(cmd, 2048,
+            swprintf(cmd, 2048,
                      L"\"%ls\\toolchain\\bin\\clang.exe\" -c -O2 -std=c11 -fno-strict-aliasing -w -D_CRT_SECURE_NO_WARNINGS "
                      L"-D_USE_MATH_DEFINES -DWIN32_LEAN_AND_MEAN -I\"%ls\\sdk\\include\" -I\"%ls\\gen\" \"%ls\\gen\\%ls\" -o \"%ls\\%ls.o\"",
                      g_work, g_work, g_work, g_work, files[next], objdir, base);
@@ -591,7 +580,7 @@ static int compile_all(int android, int from, int to) {
             break;
         }
         done++;
-        status(T(android ? S_ST_APK_COMPILE : S_ST_COMPILE), done < nf ? done + 1 : nf, nf);
+        status(T(S_ST_COMPILE), done < nf ? done + 1 : nf, nf);
         progress(from + done * (to - from) / nf);
     }
     for (int i = 0; i < running; i++) { TerminateProcess(procs[i], 1); WaitForSingleObject(procs[i], 5000); CloseHandle(procs[i]); }
@@ -600,27 +589,19 @@ static int compile_all(int android, int from, int to) {
     return ok;
 }
 
-static int link_program(int android, const wchar_t *out) {
+static int link_program(const wchar_t *out) {
     size_t cap = 65536;
     wchar_t *cmd = malloc(cap * sizeof(wchar_t));
-    int n;
-    if (android)
-        n = swprintf(cmd, cap, L"\"%ls\\toolchain\\bin\\ld.lld.exe\" -shared -m aarch64linux --eh-frame-hdr --hash-style=gnu -z max-page-size=16384 "
-                     L"-z now -z relro -Bsymbolic -s --gc-sections -o \"%ls\" android\\lib\\crtbegin_so.o", g_work, out);
-    else n = swprintf(cmd, cap, L"\"%ls\\toolchain\\bin\\clang.exe\" -mwindows -o \"%ls\"", g_work, out);
+    int n = swprintf(cmd, cap, L"\"%ls\\toolchain\\bin\\clang.exe\" -mwindows -o \"%ls\"", g_work, out);
     wchar_t pat[MAX_PATH];
-    swprintf(pat, MAX_PATH, L"%ls\\%ls\\*.o", g_work, android ? L"aobj" : L"obj");
+    swprintf(pat, MAX_PATH, L"%ls\\obj\\*.o", g_work);
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW(pat, &fd);
     if (h != INVALID_HANDLE_VALUE) {
-        do n += android ? swprintf(cmd + n, cap - (size_t)n, L" aobj\\%ls", fd.cFileName)
-                           : swprintf(cmd + n, cap - (size_t)n, L" \"%ls\\obj\\%ls\"", g_work, fd.cFileName); while (FindNextFileW(h, &fd));
+        do n += swprintf(cmd + n, cap - (size_t)n, L" \"%ls\\obj\\%ls\"", g_work, fd.cFileName); while (FindNextFileW(h, &fd));
         FindClose(h);
     }
-    if (android)
-        swprintf(cmd + n, cap - (size_t)n, L" android\\lib\\libtennis.so android\\lib\\libm.so android\\lib\\libdl.so android\\lib\\libc.so "
-                 L"android\\lib\\libclang_rt.builtins-aarch64-android.a android\\lib\\crtend_so.o");
-    else swprintf(cmd + n, cap - (size_t)n,
+    swprintf(cmd + n, cap - (size_t)n,
              L" \"%ls\\sdk\\lib\\libtennisrt.a\" -luser32 -lgdi32 -lwinmm -lmsimg32 -ldxguid -lsetupapi -lhid -lbcrypt -lgdiplus -lcomdlg32 "
              L"-Wl,--stack,16777216",
              g_work);
@@ -634,14 +615,13 @@ static int link_program(int android, const wchar_t *out) {
     return 1;
 }
 
-// the Android app: base.apk + libgame.so + image.bin, signed with a key that belongs to this user
+// the Android app: base.apk + Jun, signed with a key that belongs to this user
 static int make_apk(const wchar_t *py) {
     wchar_t cmd[4096], keydir[MAX_PATH], out[MAX_PATH * 2], tmp[MAX_PATH * 2];
     ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\EverybodysTennisRecomp", keydir, MAX_PATH);
     make_dirs(keydir);
     swprintf(tmp, MAX_PATH * 2, L"%ls\\out.apk", g_work);
-    swprintf(cmd, 4096, L"\"%ls\" -I \"%ls\\tools\\apk.py\" android\\base.apk out.apk \"%ls\\android-key.txt\" "
-             L"lib/arm64-v8a/libgame.so=libgame.so assets/image.bin=gen\\image.bin", py, g_work, keydir);
+    swprintf(cmd, 4096, L"\"%ls\" -I \"%ls\\tools\\apk.py\" android\\base.apk out.apk \"%ls\\android-key.txt\"", py, g_work, keydir);
     // Jun: made just now, else the ones of the Windows installation
     wchar_t ps2[MAX_PATH + 32], have[MAX_PATH + 64];
     swprintf(ps2, MAX_PATH + 32, L"%ls\\ps2", g_ps2[0] ? g_work : g_dir);
@@ -694,12 +674,13 @@ static int do_install(void) {
         const PakEntry *e = &g_pak.e[i];
         int game = !strncmp(e->path, "game\\", 5);
         if (game && !g_win) continue;
-        if (!g_android && (!strncmp(e->path, "android\\", 8) || !strncmp(e->path, "licenses\\", 9))) continue;
+        if (!g_android && !strncmp(e->path, "android\\", 8)) continue;
+        if (!g_win && (!strncmp(e->path, "toolchain\\", 10) || !strncmp(e->path, "sdk\\", 4))) continue;
         if (game) {
             PakEntry g = *e;
             memmove(g.path, g.path + 5, strlen(g.path + 5) + 1);
             if (!pak_extract(&g_pak, &g, g_dir)) return fail(T(S_ST_EXTRACT), T(S_ERR_WRITE));
-        } else if (!pak_extract(&g_pak, e, !strncmp(e->path, "licenses\\", 9) ? g_apkdir : g_work)) return fail(T(S_ST_EXTRACT), T(S_ERR_WRITE));
+        } else if (!pak_extract(&g_pak, e, g_work)) return fail(T(S_ST_EXTRACT), T(S_ERR_WRITE));
         progress(1 + (int)(i * 9 / (g_pak.count ? g_pak.count : 1)));
     }
     swprintf(q, MAX_PATH, L"%ls\\python\\python.exe", g_work);
@@ -738,7 +719,14 @@ static int do_install(void) {
         if (e) return fail(T(S_ST_PS2), g_cancel ? T(S_CANCELLED) : T(e == 3 ? S_ERR_PS2_ID : S_ERR_PS2));
     }
 
-    // 4. translate to C
+    // 4. the Android app
+    if (g_android) {
+        status(T(S_ST_APK));
+        if (!make_apk(py)) return 0;
+    }
+    if (!g_win) { progress(100); logw(L"done"); return 1; }
+
+    // 5. translate to C
     status(T(S_ST_RECOMP));
     progress(16);
     swprintf(cmd, 4096, L"\"%ls\" -I \"%ls\\tools\\recomp.py\" \"%ls\\eboot.elf\" - \"%ls\\gen\"", py, g_work, g_work, g_work);
@@ -750,22 +738,12 @@ static int do_install(void) {
     }
     progress(30);
 
-    // 5. the Android app
-    int mid = g_win && g_android ? 59 : 30;
-    if (g_android) {
-        if (!compile_all(1, 30, g_win ? 57 : 88)) return 0;
-        status(T(S_ST_APK));
-        if (!link_program(1, L"libgame.so")) return 0;
-        if (!make_apk(py)) return 0;
-    }
-    if (!g_win) { progress(100); logw(L"done"); return 1; }
-
     // 6. the Windows program: compile and link
-    if (!compile_all(0, mid, 88)) return 0;
+    if (!compile_all(30, 88)) return 0;
     status(T(S_ST_LINK));
     progress(89);
     swprintf(q, MAX_PATH, L"%ls\\" GAME_EXE L".new", g_dir);
-    if (!link_program(0, q)) return 0;
+    if (!link_program(q)) return 0;
     add_resources(q);
     swprintf(p, MAX_PATH, L"%ls\\" GAME_EXE, g_dir);
     if (!MoveFileExW(q, p, MOVEFILE_REPLACE_EXISTING)) return fail(T(S_ST_LINK), T(S_ERR_WRITE));

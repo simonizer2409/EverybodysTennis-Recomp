@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include <windows.h>
 #include <pthread.h>
 #include <semaphore.h>
@@ -55,7 +56,14 @@ DWORD GetTimeZoneInformation(TIME_ZONE_INFORMATION *tz) { tz->Bias = (LONG)(-tz_
 
 // ---------------------------------------------------------------- threads
 typedef struct { LPTHREAD_START_ROUTINE fn; LPVOID arg; } Start;
-static void *thread_main(void *p) { Start s = *(Start *)p; free(p); s.fn(s.arg); return NULL; }
+#include <sched.h>
+void all_cores(void) {  // the game itself is bound to the fastest cores (platform_android.c), what it starts is not
+    cpu_set_t c;
+    CPU_ZERO(&c);
+    for (int i = 0; i < 64; i++) CPU_SET(i, &c);
+    sched_setaffinity(0, sizeof(c), &c);
+}
+static void *thread_main(void *p) { all_cores(); Start s = *(Start *)p; free(p); s.fn(s.arg); return NULL; }
 HANDLE CreateThread(void *sa, size_t stack, LPTHREAD_START_ROUTINE fn, LPVOID arg, DWORD flags, DWORD *id) {
     (void)sa; (void)stack; (void)flags; (void)id;
     Start *s = malloc(sizeof(*s));

@@ -3,20 +3,23 @@
 #include "hle.h"
 #include "log.h"
 #include "versus.h"
+#include "settings.h"
 
 static uint32_t g_fb_addr = 0x04000000, g_fb_stride = 512, g_fb_fmt = 3;
 static uint32_t g_ctrl_prev;
 
+int g_force_court = -1;  // --court N: every match is on this court (debugging)
 static int g_presents;
 static void present(void) {
     void memsnap_check(void);
     memsnap_check();
+    if (g_force_court >= 0) WR8(0x08B51B84u, (uint8_t)g_force_court);  // match settings, see ENTRY_KEEP in versus.c
     if (g_presents++ % 600 == 0 && g_debug) log_msg("present #%d fb=%08X stride=%u fmt=%u", g_presents, g_fb_addr, g_fb_stride, g_fb_fmt);
     platform_present(g_fb_addr, (int)g_fb_stride, (int)g_fb_fmt);
 }
 
 // --debug: once per second, how often the game waits for vblank and flips (frame pacing)
-static int g_n_vbs, g_n_vb, g_n_flip;
+static int g_n_vbs, g_n_vb, g_n_flip, g_n_late;
 uint32_t g_flips;  // frames shown so far (sceDisplaySetFrameBuf)
 static uint32_t g_ra_vbs, g_ra_vb;
 static void pacing_stat(void) {
@@ -24,16 +27,19 @@ static void pacing_stat(void) {
     uint64_t now = kernel_time_us();
     if (!t0) t0 = now;
     if (now - t0 < 1000000) return;
-    if (g_debug) log_msg("pacing: %d WaitVblankStart (ra %08X), %d WaitVblank (ra %08X), %d flips", g_n_vbs, g_ra_vbs, g_n_vb, g_ra_vb, g_n_flip);
-    g_n_vbs = g_n_vb = g_n_flip = 0;
+    if (g_debug) log_msg("pacing: %d WaitVblankStart (ra %08X), %d WaitVblank (ra %08X), %d flips, %d late", g_n_vbs, g_ra_vbs, g_n_vb, g_ra_vb, g_n_flip, g_n_late);
+    g_n_vbs = g_n_vb = g_n_flip = g_n_late = 0;
     t0 = now;
 }
 
 static void sceDisplaySetMode(Ctx *c) { RET(0); }
+uint64_t g_match_seen;           // versus.c: a match runs
+static int match_on(void) { return g_gpu && kernel_time_us() - g_match_seen < 300000 && !kernel_fast_loading() && fg_saving(); }  // with generated pictures
 static void sceDisplaySetFrameBuf(Ctx *c) {
     if (A0) { g_fb_addr = A0; g_fb_stride = A1; g_fb_fmt = A2; }
     g_n_flip++;
     g_flips++;
+    if (match_on()) present();  // at once: shown after the next one is drawn, the pictures would come in pairs
     RET(0);
 }
 static void sceDisplayGetFrameBuf(Ctx *c) {
@@ -42,7 +48,26 @@ static void sceDisplayGetFrameBuf(Ctx *c) {
     if (A2) WR32(A2, g_fb_fmt);
     RET(0);
 }
-static void sceDisplayWaitVblankStart(Ctx *c) { g_n_vbs++; g_ra_vbs = c->r[31]; pacing_stat(); present(); kernel_wait_vblank(c, 0); RET(0); }
+// The game shows a picture every two vblanks (its interrupt counts them) and always waits for at least one more. A picture
+// that is late by a millisecond would so take three: 20 pictures per second instead of 29. It goes on at once instead.
+#define PACE_WAIT 0x088582CCu   // where the game waits, returned to
+#define PACE_COUNT 0x08B2141Cu  // vblanks since the last picture
+static int pace_late(uint32_t ra) {
+    static int row, debt;
+    if (ra == PACE_WAIT && match_on()) {  // a quick picture makes up for the time the ones before it took too long
+        int n = (int)RD32(PACE_COUNT);
+        if (n > 2) { debt += n - 2; if (debt > 2) debt = 2; }
+        else if (n == 1 && debt > 0) { debt--; WR32(PACE_COUNT, 2); g_n_late++; return 1; }
+    } else debt = 0;
+    if (ra != PACE_WAIT || RD32(PACE_COUNT) < 2 || ++row > 8) { row = 0; return 0; }  // now and then a real wait: threads of low priority need time as well
+    g_n_late++;
+    return 1;
+}
+static void sceDisplayWaitVblankStart(Ctx *c) {
+    g_n_vbs++; g_ra_vbs = c->r[31]; pacing_stat(); present();
+    if (!pace_late(c->r[31])) kernel_wait_vblank(c, 0);
+    RET(0);
+}
 static void sceDisplayWaitVblankStartCB(Ctx *c) { present(); kernel_wait_vblank(c, 1); RET(0); }
 static void sceDisplayWaitVblank(Ctx *c) { g_n_vb++; g_ra_vb = c->r[31]; pacing_stat(); present(); kernel_wait_vblank(c, 0); RET(0); }
 static void sceDisplayGetVcount(Ctx *c) { RET(kernel_vblank_count()); }

@@ -1199,7 +1199,7 @@ static int ball_in_hand(uint32_t tex, uint32_t data) {
 #define SLOT      35.f
 uint64_t kernel_time_us(void);
 extern void (*g_vtx_hook)(void *v, int n);
-typedef struct { float x, y, z, w, u, v, r, g, b, a, fog; } PVtx;  // render.c's Vtx
+typedef struct { float x, y, z, w, u, v, r, g, b, a, fog, rm[10]; } PVtx;  // render.c's Vtx
 static int g_sel_page;        // 0 PSP roster, 1 PS2 roster
 static int g_sel_done;        // the choice on the PS2 page was confirmed (the cheer plays, state 7)
 static int g_sel_jun;         // Jun was chosen in this select already (doubles: her place, Amorette's, is taken then)

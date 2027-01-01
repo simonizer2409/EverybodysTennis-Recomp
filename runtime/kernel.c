@@ -70,7 +70,9 @@ uint64_t kernel_time_us(void) {
 static uint64_t g_disc_read_us;
 uint64_t g_idle_us, g_movie_us;
 void kernel_note_disc_read(void) { g_disc_read_us = kernel_time_us(); }
+uint64_t g_turbo_us;  // --turbo N: no waiting before this time (debugging)
 int kernel_fast_loading(void) {
+    if (g_turbo_us && kernel_time_us() < g_turbo_us) return 1;
     if (!g_cfg.fastload || !g_disc_read_us) return 0;
     uint64_t now = kernel_time_us();
     if (now - g_disc_read_us > 100000) return 0;

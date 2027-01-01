@@ -175,6 +175,7 @@ void hle_call(Ctx *c, int idx) {
 
 static char g_root[MAX_PATH];
 
+#ifndef __ANDROID__
 static void load_image(void) {
     char path[MAX_PATH];
     snprintf(path, sizeof(path), "%s\\data\\image.bin", g_root);
@@ -185,7 +186,6 @@ static void load_image(void) {
     if (n != g_mod_size) fatal("image.bin has wrong size (%u, expected %u)", (unsigned)n, g_mod_size);
 }
 
-#ifndef __ANDROID__
 static LONG WINAPI crash_handler(EXCEPTION_POINTERS *ep) {
     EXCEPTION_RECORD *er = ep->ExceptionRecord;
     if (er->ExceptionCode == EXCEPTION_ACCESS_VIOLATION || er->ExceptionCode == EXCEPTION_INT_DIVIDE_BY_ZERO ||
@@ -203,26 +203,8 @@ static LONG WINAPI crash_handler(EXCEPTION_POINTERS *ep) {
 #endif
 
 #ifdef __ANDROID__
-#include <dlfcn.h>
 #include <sys/mman.h>
-const HleImport *g_imports;
-int g_num_imports;
-const FuncEntry *g_functable;
-int g_functable_count;
-uint32_t g_mod_base, g_mod_size, g_mod_entry, g_mod_gp, g_mod_text_start, g_mod_text_end;
-// the translated game (a library built from the user's disc)
-static void load_game(const char *path) {
-    void *h = dlopen(path, RTLD_NOW);
-    if (!h) fatal("cannot load the game: %s", dlerror());
-#define SYM(v, n) do { void *p = dlsym(h, n); if (!p) fatal("game library: %s missing", n); memcpy(&v, p, sizeof(v)); } while (0)
-    g_imports = dlsym(h, "game_imports");
-    g_functable = dlsym(h, "game_functable");
-    SYM(g_num_imports, "game_num_imports"); SYM(g_functable_count, "game_functable_count");
-    SYM(g_mod_base, "game_mod_base"); SYM(g_mod_size, "game_mod_size"); SYM(g_mod_entry, "game_mod_entry");
-    SYM(g_mod_gp, "game_mod_gp"); SYM(g_mod_text_start, "game_mod_text_start"); SYM(g_mod_text_end, "game_mod_text_end");
-#undef SYM
-    if (!g_imports || !g_functable) fatal("game library: tables missing");
-}
+void translate_game(void);  // translate.c
 int tennis_main(int argc, char **argv) {
     InitializeCriticalSection(&g_logcs);
 #else
@@ -256,6 +238,10 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--name") && i + 1 < argc) { extern char g_osk_auto[64]; strncpy(g_osk_auto, argv[i + 1], 63); }
         if (!strcmp(argv[i], "--input") && i + 1 < argc) { void platform_load_input_script(const char *); platform_load_input_script(argv[i + 1]); }
         if (!strcmp(argv[i], "--shots-from") && i + 1 < argc) g_shot_from = atoi(argv[i + 1]);
+        if (!strcmp(argv[i], "--turbo") && i + 1 < argc) { extern uint64_t g_turbo_us; g_turbo_us = (uint64_t)atoi(argv[i + 1]) * 1000000ull; }
+        if (!strcmp(argv[i], "--shots-at") && i + 1 < argc) { void platform_shots_at(const char *); platform_shots_at(argv[i + 1]); }
+        if (!strcmp(argv[i], "--texdump")) { extern int g_rm_texdump; g_rm_texdump = 1; }
+        if (!strcmp(argv[i], "--court") && i + 1 < argc) { extern int g_force_court; g_force_court = atoi(argv[i + 1]); }
         if (!strcmp(argv[i], "--trace-hle")) g_log_hle = 1;
         if (!strcmp(argv[i], "--trace-motion")) { extern int g_trace_motion; g_trace_motion = 1; }
         if (!strcmp(argv[i], "--dump-motion")) { extern int g_trace_motion; g_trace_motion = 2; }
@@ -272,18 +258,21 @@ int main(int argc, char **argv) {
     // the whole masked 512 MB window is backed so stray guest pointers cannot fault the host
     // (pages are only materialised when touched)
 #ifdef __ANDROID__
-    const char *game = "libgame.so";
-    for (int i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], "--game")) game = argv[i + 1];
-    load_game(game);
     g_mem = mmap(NULL, 0x20000000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (g_mem == MAP_FAILED) g_mem = NULL;
 #else
     g_mem = VirtualAlloc(NULL, 0x20000000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
 #endif
     if (!g_mem) fatal("cannot allocate guest memory");
+#ifdef __ANDROID__
+    io_init(g_root);
+    translate_game();
+    mem_init();
+#else
     load_image();
     mem_init();
     io_init(g_root);
+#endif
     kernel_init();
     ge_init();
     {   // PS2 character exported from the user's PS2 disc (tools/ps2/jun_export.py), optional

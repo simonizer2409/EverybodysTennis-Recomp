@@ -1,5 +1,6 @@
 package de.tennisrecomp.app.ui
 
+import android.text.Html
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -12,16 +13,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Image
@@ -69,9 +74,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import de.tennisrecomp.app.LauncherVm
 import de.tennisrecomp.app.tr
 import kotlin.math.roundToInt
@@ -168,6 +176,8 @@ private fun LazyListScope.picture(vm: LauncherVm) {
     item { Group { Pick(vm, tr("Kantenglättung (MSAA)", "Anti-aliasing (MSAA)"), tr("Glattere Kanten an 3D-Figuren", "Smoother edges of 3D shapes"), "video", "msaa", 1, listOf(tr("Aus", "Off"), "2x", "4x", "8x")) } }
     item { Group { Toggle(vm, "FXAA", tr("Glättet Kanten im fertigen Bild, kostet wenig", "Smooths edges of the finished picture, cheap"), "video", "fxaa", 0) } }
     item { Group(last = true) { Pick(vm, tr("Anisotrope Filterung", "Anisotropic filtering"), tr("Schärfere schräg gesehene Flächen", "Sharper surfaces seen at an angle"), "video", "anisotropic", 2, listOf(tr("Aus", "Off"), "2x", "4x", "8x", "16x")) } }
+    item { Header(tr("Neuer Look", "New look")) }
+    item { Group(true, true) { Toggle(vm, tr("Neuer Look", "New look"), tr("Sonne mit echten Schatten, rundere Formen und Wasser mit Spiegelungen. Bisher nur auf dem Platz Laguna Beach. Braucht viel Leistung und Vulkan", "Sun with real shadows, rounder shapes and water with reflections. So far only on the Laguna Beach court. Needs a lot of power and Vulkan"), "video", "remaster", 0) } }
     item { Header(tr("Texturpaket", "Texture pack")) }
     item { TextureRows(vm) }
     item { Header(tr("Grafiktreiber", "Graphics driver")) }
@@ -278,11 +288,57 @@ private fun LazyListScope.general(vm: LauncherVm) {
     item { Group(first = true) { PickText(vm, tr("Spielsprache", "Game language"), "general", "game_language", "auto",
         listOf("auto" to tr("Automatisch", "Automatic"), "en" to "English", "fr" to "Français", "es" to "Español", "de" to "Deutsch", "it" to "Italiano")) } }
     item { Group(last = true) { Toggle(vm, tr("Schnelles Laden", "Fast loading"), tr("Lässt Wartezeiten weg, solange das Spiel lautlos lädt", "Leaves out waiting times while the game loads silently"), "general", "fastloading", 1) } }
+    item { Header(tr("Jun von der PS2", "Jun from the PS2")) }
+    item { JunRow(vm) }
     item { Header(tr("Hilfe bei Problemen", "Help with problems")) }
     item { LogRow(vm) }
+    item { Header(tr("Über die App", "About the app")) }
+    item { LicenseRow() }
     item { Header(tr("Zurücksetzen", "Reset")) }
     item { Group(true, true) { Row(Modifier.padding(16.dp).fillMaxWidth()) { OutlinedButton(onClick = { vm.reset() }, modifier = Modifier.fillMaxWidth()) { Text(tr("Alle Einstellungen zurücksetzen", "Reset all settings")) } } } }
     item { Text(tr("Inoffizielles Fanprojekt. Spieldaten sind nicht enthalten.", "Unofficial fan project. No game data is included."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+}
+
+@Composable
+private fun JunRow(vm: LauncherVm) {
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { if (it != null) vm.importJun(it) }
+    Group(true, true) {
+        Row2(if (vm.jun) tr("Jun ist dabei", "Jun is there") else tr("Ordner „ps2“ importieren", "Import the folder “ps2”"),
+            tr("Das Windows-Setup macht ihn aus deiner eigenen PS2-Disc. Er liegt neben dem Windows-Spiel. Oder du erstellst mit dem Setup die App, dann ist Jun schon drin", "The Windows setup makes it from your own PS2 disc, next to the Windows game. Or make the app with the setup, then Jun is already in it"),
+            { if (!vm.busy) pick.launch(null) }) { Icon(Icons.Rounded.FolderOpen, null, tint = MaterialTheme.colorScheme.primary) }
+    }
+    if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+}
+
+/** The license texts in assets/licenses (put there by bauen.ps1). */
+@Composable
+private fun LicenseRow() {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Group(true, true) {
+        Row2(tr("Lizenzen", "Licenses"), tr("MIT-Lizenz der App und die Lizenzen von FFmpeg, KTX-Software, AndroidX und LLVM", "MIT license of the app and the licenses of FFmpeg, KTX-Software, AndroidX and LLVM"), { open = true }) {
+            Icon(Icons.Rounded.Description, null, tint = MaterialTheme.colorScheme.primary)
+        }
+    }
+    if (!open) return
+    val am = LocalContext.current.assets
+    val lines = remember {
+        am.list("licenses").orEmpty().sortedBy { if (it == "LICENSE.txt") 0 else if (it.startsWith("THIRD")) 1 else 2 }.flatMap { n ->
+            val t = am.open("licenses/$n").bufferedReader().use { it.readText() }
+            listOf("# $n") + (if (n.endsWith(".html")) Html.fromHtml(t, Html.FROM_HTML_MODE_COMPACT).toString() else t).lines()
+        }
+    }
+    Dialog({ open = false }, DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.safeDrawingPadding()) {
+                SelectionContainer(Modifier.weight(1f)) {
+                    LazyColumn(contentPadding = PaddingValues(16.dp)) {
+                        items(lines) { l -> if (l.startsWith("# ")) Text(l.drop(2), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)) else Text(l, style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
+                Button(onClick = { open = false }, modifier = Modifier.fillMaxWidth().padding(16.dp)) { Text(tr("Schließen", "Close")) }
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------- building blocks

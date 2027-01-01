@@ -43,6 +43,7 @@ static LONG64 fill(ACh *c) { return c->wr - c->rd; }
 
 // sound that came too late, written every 5 seconds: "late from the game" means the game did not deliver in time
 // (for example while it waited for the memory card), "gaps on the phone" means the phone ran out of sound to play
+static volatile uint32_t g_late_all, g_spare;  // since the start; samples kept ready on top
 static uint32_t g_late, g_late_frames, g_dry, g_loud;   // g_dry: the device had played everything (Windows), g_loud: samples the limiter had to turn down
 extern uint32_t g_sas_clip, g_sas_peak, g_sas_cut;
 #ifdef __ANDROID__
@@ -57,8 +58,8 @@ static void late_log(void) {
 #ifdef __ANDROID__
     if (g_wo) { xr = AAudioStream_getXRunCount(g_wo); size = AAudioStream_getBufferSizeInFrames(g_wo); cap = AAudioStream_getBufferCapacityInFrames(g_wo); burst = AAudioStream_getFramesPerBurst(g_wo); }
 #endif
-    if (last) log_msg("sound: %u times late from the game (%.0f ms missing), %d gaps on the phone; buffer %d of %d, burst %d",
-                      g_late, g_late_frames / 44.1, xr - xr0, size, cap, burst);
+    if (last) log_msg("sound: %u times late from the game (%.0f ms missing), %d gaps on the phone; buffer %d of %d, burst %d; %u kept ready",
+                      g_late, g_late_frames / 44.1, xr - xr0, size, cap, burst, (unsigned)g_spare);
     if (last) log_msg("sound: device ran dry %u times; effects: peak %u, %u samples too loud, %u voices cut short; mix: %u samples too loud",
                       g_dry, g_sas_peak, g_sas_clip, g_sas_cut, g_loud);
     g_dry = g_sas_peak = g_sas_clip = g_sas_cut = g_loud = 0;
@@ -109,7 +110,7 @@ static void mix_into(int16_t *out, int frames, int16_t *rec) {
         // a gap only counts when the sound goes on shortly after it (not when a sound simply ends)
         static uint8_t playing[NCH];
         static uint32_t gap[NCH];
-        if (gap[i] && n > 0 && gap[i] < 44100 / 5) { g_late++; g_late_frames += gap[i]; gap[i] = 0; }
+        if (gap[i] && n > 0 && gap[i] < 44100 / 5) { g_late++; g_late_all++; g_late_frames += gap[i]; gap[i] = 0; }
         if (playing[i] && c->reserved && n < frames) gap[i] += frames - n;
         if (gap[i] >= 44100 / 5 || !c->reserved) gap[i] = 0;
         playing[i] = c->reserved && (n == frames || (playing[i] && gap[i]));
@@ -292,6 +293,20 @@ static void push(ACh *c, uint32_t src, uint32_t n, int lvol, int rvol) {
     InterlockedExchange64(&c->wr, wr + n);
 }
 
+// While the game delivers its sound late, more of it is kept ready: 9 ms more each time, up to 44 ms. After 10 seconds
+// without a gap it goes back step by step, so that effects are as quick as before.
+static int spare(void) {
+    static uint32_t seen;
+    static DWORD at;
+    static int more;
+    DWORD now = GetTickCount();
+    uint32_t late = g_late_all;
+    if (late != seen) { seen = late; at = now; more = more + 384 > 1920 ? 1920 : more + 384; }
+    else if (more && now - at > 10000) { more -= 384; at = now; }
+    g_spare = more;
+    return more;
+}
+
 typedef struct { ACh *c; LONG64 limit; } FillArg;
 static int pred_room(void *a) { FillArg *f = (FillArg *)a; return fill(f->c) <= f->limit; }
 
@@ -305,7 +320,7 @@ static void output_blocking(Ctx *c, ACh *ch, uint32_t buf, int lvol, int rvol) {
     }
     // without a device we still pace by time
     if (!g_wo) { kernel_delay(c, ch->samples * 1000000u / 44100u, 0); RET(ch->samples); return; }
-    FillArg fa = { ch, (LONG64)ch->samples };  // at most one more buffer queued, like the hardware
+    FillArg fa = { ch, (LONG64)ch->samples + spare() };  // at most one more buffer queued, like the hardware
     if (fill(ch) > fa.limit) kernel_block_until(c, pred_room, &fa, 0, NULL);
     if (buf) push(ch, buf, ch->samples, lvol, rvol);
     RET(ch->samples);

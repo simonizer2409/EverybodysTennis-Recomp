@@ -391,6 +391,18 @@ static void hd_poll(VTex *t) {  // takes over a finished picture
     free(j->data); free(j);
     t->job = NULL;
 }
+// checksum of the pixels as in the names of the packs. Asked for up to three times in a row: remembered for this picture.
+static uint32_t hd_sum(const DS *st, const uint8_t *px, int pitch) {
+    static const int bits[8] = { 16, 16, 16, 32, 4, 8, 16, 32 };
+    static struct { const uint8_t *px; int w, h, fmt, bufw; uint64_t frame; uint32_t v; } was;
+    int w = st->tex.w, h = st->tex.h, fmt = st->tex.fmt;
+    if (was.px == px && was.w == w && was.h == h && was.fmt == fmt && was.bufw == (int)st->tex.bufw && was.frame == g_gpu_frame + 1) return was.v;
+    uint32_t v = 0;
+    if ((int)st->tex.bufw <= w) v = (uint32_t)xxh64(px, (size_t)bits[fmt] * (st->tex.bufw * (size_t)h + (size_t)w - st->tex.bufw) / 8, 0xBACD7814u);
+    else for (int y = 0; y < h; y++) v = v * 11 ^ (uint32_t)xxh64(px + (size_t)y * (size_t)pitch, (size_t)(bits[fmt] * w / 8), 0xBACD7814u);
+    was.px = px; was.w = w; was.h = h; was.fmt = fmt; was.bufw = (int)st->tex.bufw; was.frame = g_gpu_frame + 1; was.v = v;
+    return v;
+}
 // looks for the texture in the packs; px, pitch: as it is in the game's memory. Returns its place in hd_list or -1
 static int hd_match(const DS *st, const uint8_t *px, int pitch, uint64_t *id) {
     static const int bits[8] = { 16, 16, 16, 32, 4, 8, 16, 32 };
@@ -403,8 +415,7 @@ static int hd_match(const DS *st, const uint8_t *px, int pitch, uint64_t *id) {
     *id = (uint64_t)pal << 32;
     i = hd_first_of(*id);
     if ((i == hd_n || hd_list[i].id >> 32 != pal) && hd_list[0].id >> 32) return -1;  // none with this palette or for all
-    if ((int)st->tex.bufw <= w) v = (uint32_t)xxh64(px, (size_t)bits[fmt] * (st->tex.bufw * (size_t)h + (size_t)w - st->tex.bufw) / 8, 0xBACD7814u);
-    else for (int y = 0; y < h; y++) v = v * 11 ^ (uint32_t)xxh64(px + (size_t)y * (size_t)pitch, (size_t)(bits[fmt] * w / 8), 0xBACD7814u);
+    v = hd_sum(st, px, pitch);
     *id |= v;
     if ((i = hd_find(*id)) < 0 && (i = hd_find(*id & ~0xFFFFFFFFull)) < 0) i = hd_find(v);
     return i;

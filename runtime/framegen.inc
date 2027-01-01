@@ -14,7 +14,8 @@ typedef struct { int off[2]; uint32_t first, first_s, color, hdr; float inv, ts,
 
 int g_fg_flip, g_fg_pending;     // a new game picture arrived / the real picture has yet to be shown
 static int g_fg_state;           // 0 not tried, 1 ready, -1 failed
-static VkPipeline g_fg_cs[280];
+static VkPipeline g_fg_cs[303];
+static int g_fg_light;           // the DLL's second set of shaders (its performance mode, 280-302): half as many pictures in between, about half the work
 static VkDescriptorSetLayout g_fg_dsl;
 static VkPipelineLayout g_fg_pl;
 static VkSampler g_fg_smp[2];
@@ -37,6 +38,10 @@ double g_fg_hz = 60;
 static int g_fg_n, g_fg_next;    // pictures per game picture; the next one to show (n = the game's own)
 static double g_fg_t0, g_fg_period = 33.37, g_fg_last_flip;  // ms
 static int g_fg_gen, g_fg_cuts;  // statistics
+static int g_fg_line;            // the pictures are shown evenly, always the same number per second, however the game's own come (fg_line_plan)
+static double g_fg_latest;       // the newest stretch starts by then, or the line of pictures falls behind the game
+static double g_fg_out;          // ms from one shown picture to the next
+static float g_fg_at[17];        // place of each picture between the last two game pictures; 1: the game's own
 
 static double fg_now(void) {
     static LARGE_INTEGER f;
@@ -159,8 +164,8 @@ static uint32_t *fg_spirv_fix(const uint8_t *res, size_t len, size_t *bytes) {
 
 static void fg_drop_shaders(void) {
     if (!vkd) return;
-    p_vkDeviceWaitIdle(vkd);
-    for (int i = 0; i < 280; i++) { if (g_fg_cs[i]) p_vkDestroyPipeline(vkd, g_fg_cs[i], NULL); g_fg_cs[i] = 0; }
+    vk_idle();
+    for (int i = 0; i < 303; i++) { if (g_fg_cs[i]) p_vkDestroyPipeline(vkd, g_fg_cs[i], NULL); g_fg_cs[i] = 0; }
 }
 void fg_retry(void) {
     if (g_fg_state > 0) return;   // the shaders are in use and fit
@@ -224,7 +229,15 @@ static int fg_load(void) {
     }
     if (!d) { log_msg("framegen: Lossless.dll cannot be read"); return 0; }
     int ready = 0, half = 0;  // steps that use the DLL's own Vulkan shaders, of them with 16 bit maths
-    for (uint32_t id = 255; id <= 279; id++) {
+#ifdef __ANDROID__
+    g_fg_light = 1;
+#endif
+#ifdef FG_TEST
+    if (getenv("FG_PERF")) g_fg_light = atoi(getenv("FG_PERF"));
+#endif
+again:
+    for (uint32_t k = 0; k < 25; k++) {
+        uint32_t id = g_fg_light && k > 1 ? 278 + k : 255 + k;
         VkResult r = VK_ERROR_UNKNOWN;
         for (int v = vk_f16 ? 2 : 1; v >= 0 && r != VK_SUCCESS; v--) {  // the DLL's 16 bit, 32 bit shader, our translation
             int own = v > 0;
@@ -235,7 +248,7 @@ static int fg_load(void) {
                 spv = res ? fg_spirv_fix(res, len, &bytes) : NULL;
             } else {
                 uint8_t fmt[8];  // formats of the pictures written: 2 16 bit float, 4 8 bit
-                memset(fmt, id == 262 || id == 266 || id == 274 || (id == 256 && g_hdr_chain) ? 2 : 4, sizeof(fmt));
+                memset(fmt, id == 262 || id == 266 || id == 274 || id == 285 || id == 289 || id == 297 || (id == 256 && g_hdr_chain) ? 2 : 4, sizeof(fmt));
                 const uint8_t *res = pe_resource(d, (size_t)n, id, &len);
                 uint8_t *copy = res ? malloc(len + 4) : NULL;  // aligned
                 if (copy) memcpy(copy, res, len);
@@ -265,13 +278,14 @@ static int fg_load(void) {
         if (r != VK_SUCCESS) {
             log_msg("framegen: this version of Lossless.dll does not fit (part %u)", id);
             fg_drop_shaders();
+            if (g_fg_light) { g_fg_light = ready = half = 0; goto again; }  // then the usual ones
             free(d);
             return 0;
         }
     }
     free(d);
     vk_cache_save();
-    log_msg("framegen: ready after %d ms, %d of 25 steps with the DLL's own Vulkan shaders, %d of them 16 bit (%s)", (int)(fg_now() - t0), ready, half, path);
+    log_msg("framegen: ready after %d ms, %d of 25 steps with the DLL's own Vulkan shaders, %d of them 16 bit%s (%s)", (int)(fg_now() - t0), ready, half, g_fg_light ? ", performance mode" : "", path);
     g_fg_state = 1;
     return 1;
 }
@@ -307,11 +321,18 @@ static int fg_mk(FgIm *i, int w, int h, int f) {
 static int fg_size(int W, int H) {
     if (g_fg_w == W && g_fg_h == H) return 1;
     vk_submit(0, 0, 1);  // the old pictures are no longer in use
-    p_vkDeviceWaitIdle(vkd);
+    vk_idle();
     vk_begin();
     p_vkResetDescriptorPool(vkd, g_fg_pool, 0);
     g_fg_nset = 0;
-    float fl = W > 960 ? 960.f / W : 1.f;  // the motion search works on at most 960 pixels width
+    float most = 960;  // the motion search works on at most 960 pixels width
+#ifdef FG_TEST
+    if (getenv("FG_FLOW")) most = (float)atoi(getenv("FG_FLOW"));
+#endif
+#ifdef __ANDROID__
+    most = 720;        // a phone: a little coarser, almost half the work; the pictures themselves stay as they are
+#endif
+    float fl = W > most ? most / W : 1.f;
     int ok = fg_mk(&fg_in[0], W, H, FG_P) && fg_mk(&fg_in[1], W, H, FG_P) && fg_mk(&fg_in[2], W, H, FG_P) && fg_mk(&fg_out, W, H, FG_P) && fg_mk(&fg_black, 1, 1, FG_C8);
     for (int i = 0; i < 7 && ok; i++) {
         ok = fg_mk(&fg_mip[i], (int)(W * fl) >> i, (int)(H * fl) >> i, FG_R8);
@@ -396,8 +417,8 @@ static void fg_probe(void) {
     if (g_fgp_state == 2 && now - g_fgp_t > 1500) {
         static uint64_t t[2 * FGP];
         if (g_fgp_n && p_vkGetQueryPoolResults(vkd, g_fgp_pool, 0, (uint32_t)g_fgp_n * 2, sizeof(t), t, 8, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) return;
-        double ms[280] = { 0 }, all = 0;
-        int cnt[280] = { 0 };
+        double ms[303] = { 0 }, all = 0;
+        int cnt[303] = { 0 };
         for (int i = 0; i < g_fgp_n; i++) {
             double d = t[2 * i + 1] > t[2 * i] ? (double)(t[2 * i + 1] - t[2 * i]) * vk_lim.timestampPeriod / 1e6 : 0;
             ms[g_fgp_id[i]] += d; cnt[g_fgp_id[i]]++; all += d;
@@ -406,7 +427,7 @@ static void fg_probe(void) {
         int p = snprintf(line, sizeof(line), "framegen steps: %d measured, %.1f ms in all; slowest:", g_fgp_n, all);
         for (int k = 0; k < 6; k++) {
             int best = -1;
-            for (int i = 0; i < 280; i++) if (cnt[i] && (best < 0 || ms[i] > ms[best])) best = i;
+            for (int i = 0; i < 303; i++) if (cnt[i] && (best < 0 || ms[i] > ms[best])) best = i;
             if (best < 0) break;
             p += snprintf(line + p, sizeof(line) - (size_t)p, " %d: %.2f ms (%dx)", best, ms[best], cnt[best]);
             cnt[best] = 0;
@@ -454,10 +475,15 @@ static double fg_change(int wait) {
         if (wait) {
             // a stall of the whole PC (seen while the program had just started: the game's thread stuck 3 s as
             // well) is no reason to stop: this is only a measurement, the picture is judged unchanged
+            double t = vk_ms_now();
+            vq_wait_for(f->given);
             VkResult r = p_vkWaitForFences(vkd, 1, &f->fence, VK_TRUE, 5000000000ull);
+            t = vk_ms_now() - t;
+            vk_st.gpu_wait += t; g_vk_wait_ms += t;
+            if (t > 2) vk_line = vk_line + 1 > 3 ? 3 : vk_line + 1;  // more are waiting than thought: leave one out
             if (r == VK_TIMEOUT) { log_msg("framegen: the graphics card took over 5 s, measurement skipped"); return 0; }
             vk_check(r, "framegen: waiting");
-        } else if (p_vkGetFenceStatus(vkd, f->fence) != VK_SUCCESS) return -1;
+        } else if (vq_busy(f->given) || p_vkGetFenceStatus(vkd, f->fence) != VK_SUCCESS) return -1;
     }
     for (int i = 0; i < w * h; i++) {
         uint8_t n = g_fg_map[i * 4];
@@ -475,12 +501,61 @@ static int fg_count(void) {
     if (n > m) n = m;
     return n < 1 ? 1 : n;
 }
-static int fg_time(void) { return g_fg_next <= g_fg_n && fg_now() >= g_fg_t0 + (g_fg_next - 1) * g_fg_period / g_fg_n; }
+// The pictures of the next stretch, evenly on the time line of the game although its own pictures are not: they are
+// further apart in time when it manages fewer than 30
+static float g_fg_dt[32];        // how long the last game steps took, ms
+static int g_fg_ndt;
+static double fg_step_time(void) {   // 33.37 unless the game is really slower over a second: one late picture is caught up by the next ones
+    static int slow;
+    double sum = 0;
+    if (g_fg_ndt < 32) return 33.37;
+    for (int i = 0; i < 32; i++) sum += g_fg_dt[i];
+    sum /= 32;
+    slow = sum > (slow ? 34.0 : 34.6);
+    return slow ? sum : 33.37;
+}
+static void fg_line_plan(double now, int count) {
+    static double phase;             // game steps already gone at the start of this stretch, 0..step
+    double per = fg_step_time();     // a slower game: more pictures between its own, always 60 per second
+    double half = 1.0 / count, step = half * 33.37 / per, end = fmin(g_fg_t0 + g_fg_n * g_fg_out, g_fg_latest);
+    if (g_fg_have < 3 || !g_fg_line) { phase = 0; end = 0; }
+    g_fg_line = 1;
+    g_fg_out = half * 33.37;
+    if (step == 0.5) {               // back to the game's own pictures, in small steps
+        double off = phase - (phase < -0.25 ? -0.5 : 0);
+        phase -= off > 0.06 ? 0.06 : off < -0.06 ? -0.06 : off;
+    }
+    g_fg_n = 0;
+    for (phase += step; phase < 1.01 && g_fg_n < 16; phase += step) g_fg_at[++g_fg_n] = (float)(phase > 0.9 ? 1 : phase);  // almost there: its own picture
+    phase -= step + 1;             // the last one shown, seen from the next stretch
+    if (g_fg_have < 3) { g_fg_n = 1; g_fg_at[1] = 1; phase = 0; }
+    g_fg_t0 = end > now && end < now + 50 ? end : now;
+}
+int fg_saving(void) { return g_fg_active && g_cfg.framegen && !g_fg_rest && !g_fg_dead && g_fg_have >= 3; }
+// Is there a place on the screen's side for one more picture? Asked before anything is worked out for it, and without
+// waiting: with all places taken the game would stand still for up to one turn of the screen, each time.
+// The picture stays with vk_present, which is on its way to use it.
+static double g_fg_ask;          // not again before
+static int g_fg_full;            // statistics: how often there was none
+static int fg_room(void) {
+#ifdef __ANDROID__
+    if (vk_held || !vk_sc || vk_sc_old || vk_vsync_made != g_cfg.vsync) return 1;  // the usual way
+    if (vq_busy(vq_put)) { g_fg_ask = fg_now() + 0.3; return 0; }  // the picture before is just on its way
+    double t0 = vk_ms_now();
+    VkResult r = p_vkAcquireNextImageKHR(vkd, vk_sc, 0, vk_f()->acq, VK_NULL_HANDLE, &vk_held_idx);
+    vk_st.acquire += vk_ms_now() - t0;
+    if (r == VK_TIMEOUT || r == VK_NOT_READY) { g_fg_ask = fg_now() + 0.7; g_fg_full++; return 0; }
+    if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) vk_held = 1;
+#endif
+    return 1;                    // anything else: vk_present asks again and knows what to do
+}
+static int fg_time(void) { return g_fg_next <= g_fg_n && fg_now() >= g_fg_t0 + (g_fg_next - 1) * g_fg_out; }
+static int fg_hold(void) { return g_fg_line && fg_now() < fmin(g_fg_t0 + g_fg_n * g_fg_out, g_fg_latest); }  // the stretch before is still shown
 int fg_due(void) {
     static double asked;
     if (!g_fg_active) return 0;
-    if (g_fg_wait && fg_now() - asked > 0.3) { asked = fg_now(); return 1; }
-    return fg_time();
+    if (g_fg_wait && !fg_hold() && fg_now() - asked > 0.3) { asked = fg_now(); return 1; }
+    return fg_time() && fg_now() >= g_fg_ask && vk_line_room();
 }
 
 // takes a new game picture: copies it and starts the preparation, without waiting for the graphics card. The
@@ -497,7 +572,13 @@ static int fg_submit(VImg *src, int n) {
     p_vkCmdCopyImageToBuffer(vk_f()->cmd, fg_mip[5].v.img, fg_mip[5].v.lay, g_fg_buf, 1, &c);
     VkMemoryBarrier mb = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT };
     p_vkCmdPipelineBarrier(vk_f()->cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
-    for (int i = 6; i >= 0; i--) {
+    for (int i = 6; i >= 0 && g_fg_light; i--) {
+        FGR(290, 1, 1, 8, 0, 0, &fg_mip[i], &fg_a1[i][0]);
+        FGR(291, 1, 1, 8, 0, 0, &fg_a1[i][0], &fg_a2[i][0]);
+        FGR(292, 1, 2, 8, 0, 0, &fg_a2[i][0], IM2(fg_a3[i]));
+        FGR(293, 2, 2, 8, 0, 0, IM2(fg_a3[i]), IM2(fg_A[i][f]));
+    }
+    for (int i = 6; i >= 0 && !g_fg_light; i--) {
         FGR(267, 1, 2, 8, 0, 0, &fg_mip[i], IM2(fg_a1[i]));
         FGR(268, 2, 2, 8, 0, 0, IM2(fg_a1[i]), IM2(fg_a2[i]));
         FGR(269, 2, 4, 8, 0, 0, IM2(fg_a2[i]), IM4(fg_a3[i]));
@@ -517,18 +598,56 @@ static void fg_promote(int wait) {
     if (ch < 0) return;
     g_fg_wait = 0;
     g_fg_fc = g_fg_newfc;
-    g_fg_t0 = fg_now();
     g_fg_next = 1;
-    g_fg_n = fg_count();
     if (ch > 18.0) { g_fg_have = 1; g_fg_cuts++; }  // camera cut: start again with this picture
     else g_fg_have++;
-    if (g_fg_have < 3) { g_fg_n = 1; return; }      // only the game's own picture
+    int count = fg_count();
+    if (count > 1) fg_line_plan(fg_now(), count);
+    else {
+        g_fg_line = 0;
+        g_fg_t0 = fg_now();
+        g_fg_n = 1; g_fg_at[1] = 1;
+        g_fg_out = g_fg_period;
+    }
+    if (g_fg_have < 3) return;                      // only the game's own picture
     int fc = g_fg_fc, f = fc % 3, p1 = (fc + 2) % 3, p2 = (fc + 1) % 3;
+    if (g_fg_light) {
+        FGR(298, 6, 2, 8, 0, 0, IM2(fg_A[0][p2]), IM2(fg_A[0][p1]), IM2(fg_A[0][f]), IM2(fg_b1));
+        FGR(299, 2, 2, 8, 0, 0, IM2(fg_b1), IM2(fg_b2));
+        FGR(300, 2, 2, 8, 0, 0, IM2(fg_b2), IM2(fg_b1));
+        FGR(301, 2, 2, 8, 0, 0, IM2(fg_b1), IM2(fg_b2));
+        FGR(302, 2, 6, 32, 0, 0, IM2(fg_b2), &fg_B[0], &fg_B[1], &fg_B[2], &fg_B[3], &fg_B[4], &fg_B[5]);
+        return;
+    }
     FGR(275, 12, 2, 8, 0, 0, IM4(fg_A[0][p2]), IM4(fg_A[0][p1]), IM4(fg_A[0][f]), IM2(fg_b1));
     FGR(276, 2, 2, 8, 0, 0, IM2(fg_b1), IM2(fg_b2));
     FGR(277, 2, 2, 8, 0, 0, IM2(fg_b2), IM2(fg_b1));
     FGR(278, 2, 2, 8, 0, 0, IM2(fg_b1), IM2(fg_b2));
     FGR(279, 2, 6, 32, 0, 0, IM2(fg_b2), &fg_B[0], &fg_B[1], &fg_B[2], &fg_B[3], &fg_B[4], &fg_B[5]);
+}
+
+// one level of the motion search with the light shaders
+static void fg_light_level(int lv, int i, FgIm *prev, FgIm *bt) {
+    int f = g_fg_fc % 3, p1 = (g_fg_fc + 2) % 3;
+    FgIm *p = fg_A[lv][p1], *c = fg_A[lv][f], *t1 = fg_t1[lv], *t2 = fg_t2[lv];
+    FGR(280, 5, 3, 8, !i, 0, IM2(p), IM2(c), prev, &t1[0], &t1[1], &t1[2]);
+    FGR(282, 3, 2, 8, 0, 0, &t1[0], &t1[1], &t1[2], IM2(t2));
+    FGR(283, 2, 2, 8, 0, 0, IM2(t2), IM2(t1));
+    FGR(284, 2, 2, 8, 0, 0, IM2(t1), IM2(t2));
+    FGR(285, 4, 1, 8, !i, 0, IM2(t2), prev, bt, &fg_G[lv]);
+    if (lv > 2) return;
+    FgIm *o1 = lv < 2 ? prev : &fg_black, *o2 = lv < 2 ? &fg_D1[lv + 1] : &fg_black, *o3 = lv < 2 ? &fg_D2[lv + 1] : &fg_black;
+    int fs = lv == 2;
+    FGR(280, 5, 3, 8, 0, fs, IM2(p), IM2(c), o1, &t1[0], &t1[1], &t1[2]);
+    FGR(286, 3, 2, 8, 0, 0, &t1[0], &t1[1], &t1[2], IM2(t2));
+    FGR(287, 2, 2, 8, 0, 0, IM2(t2), IM2(t1));
+    FGR(288, 2, 2, 8, 0, 0, IM2(t1), IM2(t2));
+    FGR(289, 4, 1, 8, 0, fs, IM2(t2), o1, &fg_B[lv], &fg_D1[lv]);
+    FGR(281, 6, 1, 8, 0, fs, IM2(p), IM2(c), o1, o2, &t2[0]);
+    FGR(294, 1, 1, 8, 0, 0, &t2[0], &t1[0]);
+    FGR(295, 1, 1, 8, 0, 0, &t1[0], &t2[0]);
+    FGR(296, 1, 1, 8, 0, 0, &t2[0], &t1[0]);
+    FGR(297, 2, 1, 8, 0, fs, &t1[0], o3, &fg_D2[lv]);
 }
 
 // fg_out = the picture at time ts (0..1) between the last two game pictures
@@ -539,6 +658,7 @@ static void fg_generate(float ts) {
         int lv = 6 - i;
         FgIm *p = fg_A[lv][p1], *c = fg_A[lv][f], *t1 = fg_t1[lv], *t2 = fg_t2[lv], *G = &fg_G[lv];
         FgIm *prev = i ? &fg_G[lv + 1] : &fg_black, *bt = &fg_B[lv < 5 ? lv : 5];
+        if (g_fg_light) { fg_light_level(lv, i, prev, bt); continue; }
         FGR(257, 9, 3, 8, !i, 0, IM4(p), IM4(c), prev, &t1[0], &t1[1], &t1[2]);
         FGR(259, 3, 4, 8, 0, 0, &t1[0], &t1[1], &t1[2], IM4(t2));
         FGR(260, 4, 4, 8, 0, 0, IM4(t2), IM4(t1));
@@ -565,7 +685,8 @@ static void fg_generate(float ts) {
 // is a picture due? Pictures whose time has passed are left out
 static int fg_pick(void) {
     if (!fg_time()) return 0;
-    while (g_fg_next < g_fg_n && fg_now() >= g_fg_t0 + g_fg_next * g_fg_period / g_fg_n) g_fg_next++;
+    double late = g_fg_line ? g_fg_out : 0;          // one that is a little late still finds its turn of the screen
+    while (g_fg_next < g_fg_n && fg_now() >= g_fg_t0 + g_fg_next * g_fg_out + late) g_fg_next++;
     return 1;
 }
 
@@ -585,15 +706,18 @@ static int vk_fg_step(uint32_t fb, int stride, int fmt, int *n, VImg **src) {
         g_fg_flip = 0;
         double t = fg_now(), dt = t - g_fg_last_flip;  // how long game pictures last
         g_fg_last_flip = t;
+        if (dt > 200) g_fg_ndt = 0;                    // a pause
+        else { float d1 = (float)dt; static int at; g_fg_dt[at++ & 31] = d1; if (g_fg_ndt < 32) g_fg_ndt++; }
         if (dt > 25 && dt < 50) g_fg_period += (dt - g_fg_period) * 0.1;
         fg_promote(1);                                 // and the last one becomes the current one
+        g_fg_latest = t + 30;
         g_fg_active = fg_submit(*src, *n);
     }
-    fg_promote(0);
+    if (!fg_hold()) fg_promote(0);
     if (!g_fg_active) return 0;
-    if (!fg_pick()) return 2;
-    if (g_fg_next < g_fg_n) {
-        fg_generate((float)g_fg_next / g_fg_n);
+    if (!vk_line_room() || !fg_time() || fg_now() < g_fg_ask || !fg_room() || !fg_pick()) return 2;
+    if (g_fg_at[g_fg_next & 15] < 1) {
+        fg_generate(g_fg_at[g_fg_next & 15]);
         *src = &fg_out.v;
     }
     else *src = &fg_in[g_fg_fc % 3].v;
@@ -601,8 +725,13 @@ static int vk_fg_step(uint32_t fb, int stride, int fmt, int *n, VImg **src) {
     g_fg_next++;
     g_fg_shown++;
     shown++;
-    if (g_debug && kernel_time_us() - t_log > 5000000) {
-        log_msg("framegen: %d pictures shown, %d generated, %d cuts so far", shown, g_fg_gen - gen0, g_fg_cuts);
+    int logs = g_debug;
+#ifdef __ANDROID__
+    logs = 1;
+#endif
+    if (logs && kernel_time_us() - t_log > 5000000) {
+        log_msg("framegen: %d pictures shown, %d generated, %d cuts so far, %d times no place", shown, g_fg_gen - gen0, g_fg_cuts, g_fg_full);
+        g_fg_full = 0;
         t_log = kernel_time_us(); shown = 0; gen0 = g_fg_gen;
     }
     return 1;

@@ -4,6 +4,7 @@
 #include <string.h>
 #include <wchar.h>
 #include <windows.h>
+#include <dwmapi.h>
 #include <windowsx.h>
 #include <objbase.h>
 #include <gdiplus.h>
@@ -132,6 +133,9 @@ void settings_load(void) {
     g_cfg.satur = clampv((int)GetPrivateProfileIntA("color", "saturation", 100, g_ini), 0, 200);
     g_cfg.bloom = clampv((int)GetPrivateProfileIntA("color", "glow", 0, g_ini), 0, 100);
     g_cfg.fxaa = GetPrivateProfileIntA("video", "fxaa", 0, g_ini) != 0;
+    g_cfg.remaster = GetPrivateProfileIntA("video", "remaster", 0, g_ini);
+    if (g_cfg.remaster < 0 || g_cfg.remaster > 2) g_cfg.remaster = 0;
+    g_cfg.remaster_light = GetPrivateProfileIntA("video", "remaster_light", 0, g_ini) != 0;
     g_cfg.aniso = clampv((int)GetPrivateProfileIntA("video", "anisotropic", 4, g_ini), 0, 4);
     g_cfg.scaling = clampv((int)GetPrivateProfileIntA("video", "scaling", 0, g_ini), 0, 2);
     g_cfg.show_fps = GetPrivateProfileIntA("video", "showfps", 0, g_ini) != 0;
@@ -204,6 +208,8 @@ void settings_save(void) {
     wr_int("color", "saturation", g_cfg.satur);
     wr_int("color", "glow", g_cfg.bloom);
     wr_int("video", "fxaa", g_cfg.fxaa);
+    wr_int("video", "remaster", g_cfg.remaster);
+    wr_int("video", "remaster_light", g_cfg.remaster_light);
     wr_int("video", "anisotropic", g_cfg.aniso);
     wr_int("video", "scaling", g_cfg.scaling);
     wr_int("video", "showfps", g_cfg.show_fps);
@@ -281,7 +287,7 @@ static void update_title(void) {
 // ---------------------------------------------------------------- menu
 
 enum { MI_RESUME, MI_VERSUS, MI_RENDERER, MI_RES, MI_FILTER, MI_SCALING, MI_ASPECT, MI_SIZE, MI_FULL, MI_FPS, MI_VOL, MI_MUSIC, MI_SFX,
-       MI_LANG, MI_GAMELANG, MI_KEYS, MI_SETTINGS, MI_KEYRESET, MI_TEXDIR, MI_VSYNC, MI_LOWER, MI_FASTLOAD, MI_SHARP, MI_MSAA, MI_FXAA, MI_ANISO, MI_DEV, MI_PLAYER, MI_FRAMEGEN, MI_FGLIMIT, MI_FGDLL, MI_UP2D, MI_TEXPACK, MI_HDR, MI_HDRWHITE, MI_HDRGAMUT, MI_HDRBOOST, MI_BRIGHT, MI_CONTRAST, MI_SATUR, MI_BLOOM, MI_COLRESET, MI_QUIT, MI_COUNT };
+       MI_LANG, MI_GAMELANG, MI_KEYS, MI_SETTINGS, MI_KEYRESET, MI_TEXDIR, MI_VSYNC, MI_LOWER, MI_FASTLOAD, MI_SHARP, MI_MSAA, MI_FXAA, MI_ANISO, MI_DEV, MI_PLAYER, MI_FRAMEGEN, MI_FGLIMIT, MI_FGDLL, MI_UP2D, MI_TEXPACK, MI_HDR, MI_HDRWHITE, MI_HDRGAMUT, MI_HDRBOOST, MI_BRIGHT, MI_CONTRAST, MI_SATUR, MI_BLOOM, MI_COLRESET, MI_REMASTER, MI_RMLIGHT, MI_QUIT, MI_COUNT };
 static int g_menu_sel, g_menu_page;  // pages: see menu.inc
 static int g_capture = -1;                         // key page: button waiting for a key press
 static int g_input_block;                          // after closing: ignore input until everything is released
@@ -477,6 +483,8 @@ static void item_text(int i, wchar_t *l, wchar_t *v, int n) {
         break;
     }
     case MI_FGDLL: wcsncpy(l, TR(L"Lossless.dll auswählen …", L"Choose Lossless.dll …"), n); break;
+    case MI_REMASTER: wcsncpy(l, TR(L"Neuer Look", L"New look"), n); wcsncpy(v, g_cfg.remaster ? on : off, n); break;
+    case MI_RMLIGHT: wcsncpy(l, TR(L"Neuer Look: sparsam", L"New look: lighter"), n); wcsncpy(v, g_cfg.remaster_light ? on : off, n); break;
     case MI_UP2D: wcsncpy(l, TR(L"2D-Grafiken glätten", L"Smooth 2D pictures"), n); wcsncpy(v, g_cfg.up2d ? on : off, n); break;
     case MI_TEXPACK: {
         int st = gpu_texpack_state(0);
@@ -764,6 +772,21 @@ int platform_pump(void) {
 int g_shot_from = 0;    // --shots-from N: only from this frame on
 int g_shot_every = 0;  // --shots N: write a BMP every N presented frames (debugging)
 static int g_present_count;
+// --shots-at "t1,t2,...": pictures at these seconds of the game's clock (debugging)
+static double g_shot_t[64];
+static int g_shot_tn, g_shot_ti;
+void platform_shots_at(const char *s) {
+    for (char *e; g_shot_tn < 64; s = e + 1) { g_shot_t[g_shot_tn++] = strtod(s, &e); if (*e != ',') break; }
+}
+static int shot_due(char *path, size_t n) {
+    if (g_shot_ti < g_shot_tn && kernel_time_us() / 1e6 >= g_shot_t[g_shot_ti]) {
+        snprintf(path, n, "%s\\shots\\t_%07.2f.bmp", io_root(), g_shot_t[g_shot_ti++]);
+        return 1;
+    }
+    if (!g_shot_every || g_present_count < g_shot_from || g_present_count % g_shot_every) return 0;
+    snprintf(path, n, "%s\\shots\\frame_%05d.bmp", io_root(), g_present_count);
+    return 1;
+}
 
 static void write_bmp(const char *path) {
     FILE *f = fopen(path, "wb");
@@ -813,18 +836,24 @@ void platform_present(uint32_t fb, int stride, int fmt) {
         uint64_t span = now - fps_t0, idle = g_idle_us - idle_t0;
         uint32_t flips = total_flips - flips_t0;
         idle_t0 = g_idle_us; flips_t0 = total_flips;
-        if (g_debug) log_msg("load: %u flips, idle %u%%, lowered %d", flips, (unsigned)(idle * 100 / span), lowered);
+        if (g_debug) {
+            extern double g_vk_wait_ms;
+            static double wait0;
+            log_msg("load: %u flips, idle %u%%, waiting for the card %d%%, lowered %d", flips, (unsigned)(idle * 100 / span), (int)((g_vk_wait_ms - wait0) * 100000 / span), lowered);
+            wait0 = g_vk_wait_ms;
+        }
         static int behind;
         static uint64_t rest_until, rest_len = 20000000;
         extern int g_fg_rest;
-        behind = flips >= 10 && flips < 28 && span < 1300000 && !g_gpu_novsync ? behind + 1 : 0;
+        unsigned least = g_cfg.framegen && !g_fg_rest && !fg_failed() ? 25 : 28;  // generated pictures fill up what is missing from 25 on
+        behind = flips >= 10 && flips < least && span < 1300000 && !g_gpu_novsync ? behind + 1 : 0;
         // generated pictures only make way when the PC has (almost) no time left; slow loading is no reason
         static int full;
         extern double g_io_wait_ms;
         static double io0;
         double io = (g_io_wait_ms - io0) * 1000;   // us
         io0 = g_io_wait_ms;
-        full = flips >= 1 && flips < 28 && span < 5000000 && !g_gpu_novsync && idle * 100 < span * 15 && io * 10 < span ? full + 1 : 0;
+        full = flips >= 1 && flips < 25 && span < 5000000 && !g_gpu_novsync && idle * 100 < span * 15 && io * 10 < span ? full + 1 : 0;
         if (g_fg_rest && now >= rest_until) g_fg_rest = 0;
         if (full >= 2 && g_cfg.framegen && !g_fg_rest) {  // the game itself comes first
             g_fg_rest = 1; rest_until = now + rest_len; behind = full = 0;
@@ -916,12 +945,11 @@ void platform_present(uint32_t fb, int stride, int fmt) {
             gl_flushes = g_stat_flushes;
             g_force_present = 0;
         }
-        if (g_shot_every && g_present_count >= g_shot_from && g_present_count % g_shot_every == 0) {
+        char path[MAX_PATH];
+        if (shot_due(path, sizeof(path))) {
             ensure_pixels();
             int n2 = gpu_read_display(fb, stride, fmt, g_pixels);
             if (n2) { g_pw = 480 * n2; g_ph = 272 * n2; }
-            char path[MAX_PATH];
-            snprintf(path, sizeof(path), "%s\\shots\\frame_%05d.bmp", io_root(), g_present_count);
             write_bmp(path);
         }
         return;
@@ -945,12 +973,33 @@ void platform_present(uint32_t fb, int stride, int fmt) {
         last_flushes = g_stat_flushes;
         InvalidateRect(g_hwnd, NULL, FALSE);
     }
-    if (g_shot_every && g_present_count >= g_shot_from && g_present_count % g_shot_every == 0) {
-        char path[MAX_PATH];
-        snprintf(path, sizeof(path), "%s\\shots\\frame_%05d.bmp", io_root(), g_present_count);
+    char path[MAX_PATH];
+    if (shot_due(path, sizeof(path))) {
         write_bmp(path);
         if (g_present_count == g_shot_every) log_msg("screenshot %s (fb %08X stride %d fmt %d)", path, fb, stride, fmt);
     }
+}
+
+// how long one turn of the screen takes, in ms; Windows knows it exactly (59.94 Hz are given as 59 elsewhere)
+double platform_refresh(void) {
+    extern double g_fg_hz;
+    static HRESULT (WINAPI *timing)(HWND, DWM_TIMING_INFO *);
+    static int tried;
+    if (!tried) {
+        HMODULE m = LoadLibraryA("dwmapi.dll");
+        tried = 1;
+        if (m) timing = (HRESULT (WINAPI *)(HWND, DWM_TIMING_INFO *))(void *)GetProcAddress(m, "DwmGetCompositionTimingInfo");
+    }
+    DWM_TIMING_INFO t;
+    LARGE_INTEGER f;
+    memset(&t, 0, sizeof(t));
+    t.cbSize = sizeof(t);
+    QueryPerformanceFrequency(&f);
+    if (timing && timing(NULL, &t) == S_OK && t.qpcRefreshPeriod) {
+        double ms = (double)t.qpcRefreshPeriod * 1000 / (double)f.QuadPart;
+        if (fabs(1000 / ms - g_fg_hz) < 1.5) return ms;  // else: the window is on another screen
+    }
+    return 1000 / g_fg_hz;
 }
 
 // between two game pictures: show the next generated picture when it is due

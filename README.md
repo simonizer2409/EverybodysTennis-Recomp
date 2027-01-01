@@ -3,17 +3,21 @@
 **English** · [Deutsch](README.de.md)
 
 A static recompilation of the PSP game *Everybody's Tennis* (European version, UCES01420) for Windows and Android.
-The game's MIPS code is translated to C ahead of time and compiled into a native Windows program – no
-emulator is running.
+On Windows, the game's MIPS code is translated to C ahead of time and compiled into a native program. On Android, the app
+translates it to ARM code when the game starts. No emulator is running.
 
-> **No game data is included.** You need your own copy of the game. The setup takes an image of your UMD,
-> decrypts the program from it and translates it on your PC.
+> **No game data is included.** You need your own copy of the game. The setup (Windows) or the app (Android)
+> takes an image of your UMD, decrypts the program from it and translates it on your own device.
 >
 > Unofficial fan project. Not affiliated with or endorsed by Sony Interactive Entertainment.
+
+![Laguna Beach: PSP original on the left, new look with HD textures on the right](docs/bilder/platz-1.jpg)
 
 ## Features
 
 - Story mode, free play, menus, music, voices, videos and saving work
+- **New look** (optional, so far for the court Laguna Beach and Amorette): real sunlight and shadows, reflections in the water,
+  rounder shapes, newly designed plants, furniture, outfits, racket and displays ([pictures](#new-look))
 - **Internal resolution up to 8x** (3840×2176, 4K) with the Vulkan renderer, software renderer as a fallback
 - **Picture formats** 16:9 (original), 16:10, 3:2, 4:3 and 19.5:9 – the 3D camera shows more at the top and bottom
   instead of black bars ("Vert+", like the 3:2 CWCheat)
@@ -30,6 +34,7 @@ emulator is running.
 ## Requirements
 
 - Windows 10 or 11, 64-bit
+- For Android: see [Android](#android)
 - A graphics card with Vulkan and a current driver. Without Vulkan only the slow software renderer works
 - About 2.3 GB of free disk space during installation (1.7 GB afterwards), 4 GB RAM
 - An image of **your own** *Everybody's Tennis* UMD, European version **UCES01420**, as `.iso` or `.chd`.
@@ -41,7 +46,7 @@ emulator is running.
 
 1. Download `EverybodysTennisRecomp-Setup-<version>.exe` from the [Releases](../../releases) page.
 2. Start it. Windows SmartScreen may warn because the setup is not signed: click **More info → Run anyway**.
-3. Choose your language, tick **Windows**, **Android** or both, then select your disc image and the install folder.
+3. Choose your language, tick **Windows**, then select your disc image and the install folder.
    The setup checks the image (disc ID and a checksum of the decrypted program) before anything is installed.
    For Jun, also select the image of your PS2 disc there. Otherwise leave that field empty.
 4. Click **Install**. The setup decrypts the game program, translates it to C and compiles it with the
@@ -54,34 +59,78 @@ saves and settings are kept.
 The setup can also run silently:
 
 ```powershell
-EverybodysTennisRecomp-Setup-0.9.exe /S /iso="D:\Games\Everybodys Tennis.iso" /lang=en
+EverybodysTennisRecomp-Setup-1.0.exe /S /iso="D:\Games\Everybodys Tennis.iso" /lang=en
 ```
 
-Options: `/ps2iso=<image>` (PS2 disc, for Jun), `/target=windows|android|both`, `/apkdir=<folder>` (Android app), `/dir=<folder>`, `/nodesktop`, `/nostartmenu`, `/importsave` (import the PPSSPP save).
+Options: `/ps2iso=<image>` (PS2 disc, for Jun), `/target=windows|android|both`, `/apkdir=<folder>` (for the [Android app with Jun](#android-app-with-jun)), `/dir=<folder>`, `/nodesktop`, `/nostartmenu`, `/importsave` (import the PPSSPP save).
 
 **Uninstall:** *Settings → Apps → Installed apps → Everybody's Tennis Recomp*, or `Uninstall.exe` in the
 install folder. You are asked whether to keep your saves.
 
 ## Android
 
-There is also an Android app (Android 10 or newer, 64-bit, graphics with Vulkan). It is built **on your PC from your
-own disc image**:
+The app runs on Android 10 or newer (64-bit ARM, graphics with Vulkan). It contains no game data and needs no PC:
 
-1. Start the setup (the same file as for Windows) and select **Android**. Windows and Android together works too.
-2. Choose your disc image and a folder and click **Install**. This usually takes only a few minutes.
-   For Jun, also select the image of your PS2 disc. Her data then goes into the app; the phone does not need that image.
-3. Copy `EverybodysTennis.apk` and your disc image (`.iso` or `.chd`) to the phone.
-4. Tap the APK on the phone and allow the installation. In the app, choose your disc image.
+1. Download `EverybodysTennisRecomp-<version>.apk` from the [Releases](../../releases) page.
+2. Copy the image of your own UMD (`.iso` or `.chd`) to the phone.
+3. Tap the APK, allow the installation, open the app and choose your disc image.
 
-All settings are on the app's start screen: resolution, picture format (also **19.5:9** for phones), filters, sound,
+The app reads the game program from your image and translates it into ARM code each time the game starts. This took about
+1.5 seconds in the emulator. The translation stays in memory; nothing of it is saved.
+
+All settings are on the app's start screen: resolution, picture format (also **19.5:9** for phones), new look, filters, sound,
 controllers, touch controls. You can also **import and export saves** there (ZIP or folder; from a PSP, PPSSPP or the
 Windows version).
 
-> The finished APK contains parts of your game. **Please do not share or upload it.**
+### Android app with Jun
 
-Your signing key is in `%LOCALAPPDATA%\EverybodysTennisRecomp\android-key.txt`. With the same key, new versions
-install over the old one. Without a window: `/S /target=android /iso=<image> /apkdir=<folder>`.
+To play as Jun, the Windows setup can put her into the app. The image of your PS2 disc then stays on the PC:
 
+1. Start the setup, tick **Android** (with or without Windows) and select the images of your PSP and your PS2 disc.
+2. Copy the finished `EverybodysTennis.apk` and your PSP image to the phone and install the app as above.
+
+If you already have the Windows version with Jun, there is a second way: copy its folder `ps2` to the phone and choose it in the
+app under *General → Jun from the PS2*.
+
+> An app with Jun contains data from your PS2 disc. **Please do not share or upload it.** Share the link to this page instead.
+
+### Changing between the two apps
+
+The ready APK and an app made by the setup are signed with different keys, so Android does not install one over the other.
+This also applies to every app made with version 0.9 or older. To change: **export your save** in the old app, uninstall it, install
+the new one and import the save. Apps made by the setup on the same PC keep installing over each other; the key is in
+`%LOCALAPPDATA%\EverybodysTennisRecomp\android-key.txt`.
+
+## New look
+
+The new look rebuilds the picture instead of only sharpening it. Version 1.0 contains the first court, **Laguna Beach**, and the
+player **Amorette** with her three outfits. Left the PSP original, right the new look together with the
+[HD texture pack](#texture-packs). Both sides are rendered in Full HD.
+
+![Court with the new boards and shadows](docs/bilder/platz-2.jpg)
+![Surfboards, rocks and sea](docs/bilder/platz-3.jpg)
+![Plants and umpire's chair](docs/bilder/platz-4.jpg)
+
+Amorette's outfits:
+
+![First outfit](docs/bilder/outfit-1.jpg)
+![Second outfit](docs/bilder/outfit-2.jpg)
+![Third outfit](docs/bilder/outfit-3.jpg)
+
+In the match, and the score panel:
+
+![Match view](docs/bilder/match.jpg)
+![Score panel](docs/bilder/anzeige.jpg)
+
+- **It is off at first.** Windows: *Settings → Video → New look*. Android: *Picture → New look*.
+- It needs Vulkan and a lot more graphics power than the original look. If it is too slow, lower the internal resolution.
+- **For weaker graphics cards (Windows):** *New look: lighter* keeps the look with slightly coarser shadows, reflections and curves.
+  On the test PC it saved roughly 15 % of the graphics work. Android always uses it.
+- It works without a texture pack, but looks best with the HD pack.
+- Other courts, the other players and the opponents still look as before. On Laguna Beach they get the new light.
+- The newly drawn words exist only for the German game language. In other languages the game keeps its original words.
+
+## Controls
 ## Controls
 
 | PSP | Keyboard | Controller |
@@ -106,6 +155,8 @@ controller all work.
 | Player 2 in Free Play | Off, As opponent, Doubles: as partner |
 | Renderer | Vulkan or Software (after a restart) |
 | Internal resolution | 1x (480×272) up to 8x (3840×2176); up to 4x with the software renderer |
+| New look | Sun, shadows, water and new shapes on Laguna Beach (Vulkan only; off at first) |
+| New look: lighter (Windows) | The same look with less work for weaker graphics cards (off at first) |
 | Picture filter, Scaling | Sharp or smooth; keep aspect, integer steps or stretched |
 | Picture format | 16:9, 16:10, 3:2, 4:3, 19.5:9 |
 | Anti-aliasing (MSAA, FXAA), Anisotropic filtering | Smoother edges; sharper surfaces seen at an angle (graphics card only) |
@@ -169,14 +220,14 @@ Story mode stays single player. The wireless mode of the PSP version is not avai
 
 ## Jun from the PS2 version
 
-With an image of your own PS2 disc (SCES-54535) the setup makes Jun's data. On Windows it goes into the folder `ps2` next to the program, on Android into the app.
+With an image of your own PS2 disc (SCES-54535) the setup makes Jun's data. On Windows it goes into the folder `ps2` next to the program, on Android [into the app](#android-app-with-jun).
 
 - **Choosing her:** in the character select, **L2 / R2** (keyboard: Page Up / Page Down) switch between the PSP and the PS2
   characters. L / R still change the racket. With touch controls, a **PS2** button appears at the top of the character select.
 - **Costumes:** the locker shows her two costumes. ✕ opens the choice of five colours, ○ goes back.
 - **Loyalty:** hers is separate from Amorette's and is kept in `PS2JUN.BIN` in the save folder.
 - **Adding or removing her later:** run the setup again and select the PS2 image; delete the folder `ps2` to remove her.
-  For Android, build the app again with the PS2 image and install it over the old one.
+  For Android, make the app again with the PS2 image and install it over the one made before.
 
 Model, expressions, voice, shots, serve and cheers are from the PS2 version; her other movements are the PSP version's. Inside
 the game she uses Amorette's slot, so some records and pictures are shared with Amorette.
@@ -203,6 +254,9 @@ be imported.
 - The on-screen keyboard (e.g. for your player name) is a small Windows input box.
 - Bezier/spline surfaces of the graphics engine are not drawn yet.
 - The two-player mode was tested with scripted input, not yet with two real controllers.
+- The new look covers one court and one player so far; its new words are German only.
+- The Android app was tested in the emulator and on one phone (Snapdragon 8 Elite Gen 5). Not supported there: CHD files that need a parent file, use
+  zstd or were made with `createcd`.
 - Jun on Android was tested in the emulator, not on a real phone. Her shadow and a few menu pictures are still Amorette's.
 - The game runs at its original 30 frames per second; its logic is tied to the frame rate.
 
@@ -222,6 +276,8 @@ be imported.
 - `tools/recomp.py` loads the decrypted program (ELF/PRX), applies relocations, finds functions and
   jump tables (also code in the data section) and emits C for every MIPS instruction. CPU and FPU are
   plain C; the vector unit (VFPU) is interpreted.
+- `runtime/translate.c` does the same on Android, but writes ARM64 code straight into memory when the game starts.
+- `runtime/remaster*.inc` and `runtime/vk/rm*` are the new look.
 - `runtime/` implements the PSP operating system at a high level: threads as fibers, kernel objects,
   file system (reading the ISO directly), savedata (with PSP save encryption), audio (SAS, ATRAC3 through
   FFmpeg), videos (PSMF), fonts (PGF), the graphics engine (vertex processing on the CPU, rasterisation with
@@ -230,9 +286,6 @@ be imported.
   the place of a PSP character and moves her with the game's motions.
 - `installer/` is the setup: ISO/CHD reading, decryption of the encrypted `EBOOT.BIN`
   (KIRK command 1, AES via Windows BCrypt), the wizard, and the uninstaller.
-
-The German technical notes in [docs/technik.de.md](docs/technik.de.md) go into the details (renderer,
-two-player internals, save encryption).
 
 ## Building from source
 
@@ -252,18 +305,21 @@ Building the release setup (needs a finished build and a toolchain that also con
 `python\`):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Version 0.9
+powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Version 1.0
 ```
 
 Building the release setup additionally needs (for Android) JDK 17, the Android SDK with NDK, and the FFmpeg 8.1 Android jars of
 [bytedeco](https://github.com/bytedeco/javacpp-presets) in `download\ffmpeg-android\`, and `KTX-Software-4.4.2-Android.zip` of
-[KTX-Software](https://github.com/KhronosGroup/KTX-Software/releases) unpacked in `download\ktx-android\`. Build the native part before `release.ps1`:
+[KTX-Software](https://github.com/KhronosGroup/KTX-Software/releases) unpacked in `download\ktx-android\`. `release.ps1` builds the app itself. Only the app:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File android\native\build.ps1
+powershell -ExecutionPolicy Bypass -File android\app-project\bauen.ps1
 ```
 
-`release.ps1` writes `dist\EverybodysTennisRecomp-Setup-0.9.exe` and `dist\SHA256SUMS.txt`. The setup contains
+The first build makes a signing key, `android\app-project\app.jks`. Keep it safe and private: updates need the same key.
+
+`release.ps1` writes `dist\EverybodysTennisRecomp-Setup-1.0.exe`, `dist\EverybodysTennisRecomp-1.0.apk` and `dist\SHA256SUMS.txt`. The setup contains
 the prebuilt runtime, the recompiler, a trimmed compiler and Python – but no game code or data. The
 folders `game\`, `generated\`, `bin\` and `build\` contain material derived from the game and must never
 be published.

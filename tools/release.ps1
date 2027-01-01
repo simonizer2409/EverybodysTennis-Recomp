@@ -1,20 +1,21 @@
-# Builds the GitHub release: dist\EverybodysTennisRecomp-Setup-<version>.exe and dist\SHA256SUMS.txt.
+# Builds the GitHub release: dist\EverybodysTennisRecomp-Setup-<version>.exe (Windows),
+# dist\EverybodysTennisRecomp-<version>.apk (Android) and dist\SHA256SUMS.txt.
 #
 # The setup contains NO game code or data. It carries:
 #   sdk\       the prebuilt runtime (libtennisrt.a, our own code) and the two headers the generated code includes
 #   tools\     recomp.py (MIPS -> C) and chd.py (CHD -> ISO); tools\ps2: Jun's data from the user's own PS2 disc (optional)
 #   toolchain\ the parts of llvm-mingw needed to compile the generated C and link the program
 #   python\    the parts of CPython needed to run these tools
-#   android\   base.apk (launcher, runtime, FFmpeg, libktx; no game code) and the parts of the Android NDK to compile and link
-#   licenses\  license texts put next to the finished Android app
+#   android\   base.apk: the finished Android app (no game code); the setup adds Jun and signs it with the user's own key
 #   game\      files installed next to the program: FFmpeg DLLs (LGPL), ktx.dll, README, licenses
 # The user's own disc image is decrypted, translated and compiled on their PC by the setup.
+# The Android app holds no game code or data either: it translates the program from the user's image on the phone.
 #
 # Needs: a finished dev build (tools\build.ps1: generated\, build\ and game\EBOOT.elf) and the llvm-mingw
 # toolchain on PATH (the same one CMake uses; it also contains CPython 3.12 under python\). For Android: JDK 17,
-# Android SDK + NDK and a finished android\native\build.ps1. For texture packs: KTX-Software (ktx.dll), installed;
+# Android SDK + NDK and the signing key android\app-project\app.jks. For texture packs: KTX-Software (ktx.dll), installed;
 # its Android library is part of android\native\build.ps1.
-param([string]$Version = "0.9", [string]$Toolchain = "")
+param([string]$Version = "1.0", [string]$Toolchain = "")
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
@@ -24,8 +25,6 @@ $clang = Join-Path $tc 'bin\clang.exe'
 $rel = Join-Path $root 'build\release'
 $stage = Join-Path $rel 'stage'
 $dist = Join-Path $root 'dist'
-$ndk = (Get-ChildItem "$env:LOCALAPPDATA\Android\Sdk\ndk" -Directory | Sort-Object Name | Select-Object -Last 1).FullName
-$llvm = "$ndk\toolchains\llvm\prebuilt\windows-x86_64"
 Write-Host "toolchain: $tc"
 
 function Invoke-Native([string]$exe, [string[]]$a) {
@@ -47,13 +46,15 @@ $ffinc = (Get-ChildItem tools\ffmpeg -Directory -Filter 'ffmpeg-*' | Select-Obje
 $cflags = @('-O2', '-std=c11', '-fno-strict-aliasing', '-D_CRT_SECURE_NO_WARNINGS', '-D_USE_MATH_DEFINES', '-DWIN32_LEAN_AND_MEAN',
     '-Wno-unused-label', '-Wno-unused-variable', '-Wno-unreachable-code', '-Wno-parentheses-equality', '-Wno-tautological-compare',
     '-Wno-unused-but-set-variable')
-$jobs = foreach ($c in Get-ChildItem runtime -Filter *.c) {
+$running = @()
+foreach ($c in Get-ChildItem runtime -Filter *.c) {  # six at a time
+    while (@($running | Where-Object { -not $_.HasExited }).Count -ge 6) { Start-Sleep -Milliseconds 100 }
     $o = "$rel\obj\$($c.BaseName).o"
-    Start-Job -ScriptBlock { param($clang, $f, $o, $fl, $inc) & $clang -c @fl "-Iruntime" "-Iruntime\vk\include" "-I$inc" $f -o $o 2>&1; $LASTEXITCODE } `
-        -ArgumentList $clang, $c.FullName, $o, $cflags, $ffinc -InitializationScript ([scriptblock]::Create("Set-Location '$root'"))
+    $p = Start-Process $clang (@('-c') + $cflags + @('-Iruntime', '-Iruntime\vk\include', "-I`"$ffinc`"", "`"$($c.FullName)`"", '-o', "`"$o`"")) -NoNewWindow -PassThru
+    $null = $p.Handle  # keeps the exit code
+    $running += $p
 }
-$jobs | Wait-Job | Out-Null
-foreach ($j in $jobs) { $out = Receive-Job $j; if ($out[-1] -ne 0) { $out; throw "runtime compile failed" } }
+foreach ($p in $running) { $p.WaitForExit(); if ($p.ExitCode -ne 0) { throw "runtime compile failed" } }
 New-Item -ItemType Directory -Force "$stage\sdk\lib", "$stage\sdk\include" | Out-Null
 Invoke-Native (Join-Path $tc 'bin\llvm-ar.exe') (@('rcs', "$stage\sdk\lib\libtennisrt.a") + (Get-ChildItem "$rel\obj\*.o").FullName)
 Copy-Item runtime\cpu.h, runtime\hle.h "$stage\sdk\include\"
@@ -92,37 +93,20 @@ foreach ($f in $tcfiles | Sort-Object -Unique) {
 }
 Write-Host ("   {0} toolchain files" -f ($tcfiles | Sort-Object -Unique).Count)
 
-# ---------------------------------------------------------------- 2b. the Android app without game code
-Write-Host "== base app"
-& powershell -ExecutionPolicy Bypass -File android\app-project\bauen.ps1 -Basis | Out-Null
+# ---------------------------------------------------------------- 2b. the Android app
+Write-Host "== Android app"
+& "$root\android\native\build.ps1" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'native Android build failed' }
+& "$root\android\app-project\bauen.ps1" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'app build failed' }
-Copy-Into android\app-project\TennisRecomp-Basis.apk "$stage\android\base.apk"
+$apk = Join-Path $dist "EverybodysTennisRecomp-$Version.apk"
+Copy-Item android\app-project\TennisRecomp.apk $apk -Force
+Copy-Into $apk "$stage\android\base.apk"
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$z = [IO.Compression.ZipFile]::OpenRead("$stage\android\base.apk")
-$bad = $z.Entries | Where-Object { $_.FullName -match 'libgame\.so|image\.bin|\.iso$' -or ($_.FullName -like 'lib/*' -and $_.FullName -notlike 'lib/arm64-v8a/*') }
-New-Item -ItemType Directory -Force "$stage\android\lib" | Out-Null
-[IO.Compression.ZipFileExtensions]::ExtractToFile($z.GetEntry('lib/arm64-v8a/libtennis.so'), "$stage\android\lib\libtennis.so", $true)
-$z.Dispose()
-if ($bad) { throw "base.apk must not contain $($bad.FullName -join ', ')" }
-
-Write-Host "== NDK subset"
-$sys = "$llvm\sysroot"
-foreach ($f in 'crtbegin_so.o', 'crtend_so.o', 'libc.so', 'libm.so', 'libdl.so') { Copy-Into "$sys\usr\lib\aarch64-linux-android\29\$f" "$stage\android\lib\$f" }
-Copy-Into (Get-ChildItem "$llvm\lib\clang\*\lib\linux\libclang_rt.builtins-aarch64-android.a").FullName "$stage\android\lib\libclang_rt.builtins-aarch64-android.a"
-$deps = & $clang -M --target=aarch64-linux-android29 "--sysroot=$sys" -std=gnu11 -w -Iruntime -Igenerated (Get-ChildItem generated -Filter *.c).FullName
-if ($LASTEXITCODE -ne 0) { throw 'dependency scan failed' }
-$tcfwd = $tc.Replace('\', '/') + '/'; $sysfwd = $sys.Replace('\', '/') + '/'
-$used = @{}
-foreach ($l in $deps) {
-    foreach ($tok in ("$l" -replace '\\$', '') -split '\s+') {
-        if (-not $tok -or $tok.EndsWith(':')) { continue }
-        $p = [IO.Path]::GetFullPath($tok).Replace('\', '/')
-        if ($p.StartsWith($tcfwd, 'OrdinalIgnoreCase')) { $used["toolchain/" + $p.Substring($tcfwd.Length)] = $p }
-        elseif ($p.StartsWith($sysfwd, 'OrdinalIgnoreCase')) { $used["android/sysroot/" + $p.Substring($sysfwd.Length)] = $p }
-    }
-}
-foreach ($k in $used.Keys) { Copy-Into $used[$k] "$stage\$($k.Replace('/', '\'))" }
-Write-Host "   $($used.Count) headers"
+[IO.Compression.ZipFile]::ExtractToDirectory($apk, "$rel\apk_check")
+$inapk = Get-ChildItem "$rel\apk_check" -Recurse -File | ForEach-Object { $_.FullName.Substring("$rel\apk_check\".Length) }
+$bad = $inapk | Where-Object { $_ -match 'libgame\.so|image\.bin|EBOOT|\.(iso|chd|elf|ps2c|ktx2)$' -or ($_ -like 'lib\*' -and $_ -notlike 'lib\arm64-v8a\*') }
+if ($bad) { throw "the app must not contain $($bad -join ', ')" }
 
 # ---------------------------------------------------------------- 3. Python subset
 Write-Host "== python subset"
@@ -178,10 +162,6 @@ Copy-Item "$ff\LICENSE.txt" "$stage\game\licenses\FFmpeg-LGPL.txt"
 Copy-Item (Join-Path $tc 'LICENSE.TXT') "$stage\game\licenses\LLVM-and-llvm-mingw.txt"
 Copy-Item (Join-Path $pyhome 'LICENSE.txt') "$stage\game\licenses\Python.txt"
 
-New-Item -ItemType Directory -Force "$stage\licenses" | Out-Null
-Copy-Item "$stage\game\LICENSE.txt", THIRD-PARTY-NOTICES.md, "$stage\game\licenses\*" "$stage\licenses\"
-Copy-Item "$ndk\NOTICE" "$stage\licenses\Android-NDK.txt"
-
 # ---------------------------------------------------------------- 5. self-test of the stage
 Write-Host "== self-test: staged python + compiler"
 & "$stage\python\python.exe" -I -B "$stage\tools\recomp.py" game\EBOOT.elf - "$rel\gen" | Out-Null
@@ -205,7 +185,6 @@ Invoke-Native $clang @('-O2', '-municode', '-D_WIN32_WINNT=0x0A00', '-o', "$rel\
 # the self-test must not leave compiled Python files behind (they hold the local folder path)
 Get-ChildItem "$stage" -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
 # no local folder names or signing keys in what is published
-[IO.Compression.ZipFile]::ExtractToDirectory("$stage\android\base.apk", "$rel\apk_check")
 foreach ($f in Get-ChildItem $stage, "$rel\apk_check" -Recurse -File) {
     if ($f.Name -match 'key\.txt|\.jks$') { throw "key file in the stage: $($f.FullName)" }
     $t = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($f.FullName))
@@ -213,6 +192,7 @@ foreach ($f in Get-ChildItem $stage, "$rel\apk_check" -Recurse -File) {
 }
 $out = Join-Path $dist "EverybodysTennisRecomp-Setup-$Version.exe"
 Invoke-Native "$rel\pack.exe" @($stage, "$rel\setup_stub.exe", $out)
-$h = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
-[IO.File]::WriteAllText((Join-Path $dist 'SHA256SUMS.txt'), "$h  $(Split-Path -Leaf $out)`n")
+$sums = foreach ($f in $out, $apk) { "$((Get-FileHash $f -Algorithm SHA256).Hash.ToLower())  $(Split-Path -Leaf $f)`n" }
+[IO.File]::WriteAllText((Join-Path $dist 'SHA256SUMS.txt'), ($sums -join ''))
 Write-Host ("OK: {0} ({1:N1} MB)" -f $out, ((Get-Item $out).Length / 1MB))
+Write-Host ("OK: {0} ({1:N1} MB)" -f $apk, ((Get-Item $apk).Length / 1MB))
