@@ -2,7 +2,7 @@
 
 **English** · [Deutsch](README.de.md)
 
-A static recompilation of the PSP game *Everybody's Tennis* (European version, UCES01420) for Windows and Android.
+A static recompilation of the PSP game *Everybody's Tennis* (European version, UCES01420) for Windows and Android, also known as *Hot Shots Tennis: Get a Grip*.
 On Windows, the game's MIPS code is translated to C ahead of time and compiled into a native program. On Android, the app
 translates it to ARM code when the game starts. No emulator is running.
 
